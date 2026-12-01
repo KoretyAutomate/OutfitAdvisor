@@ -485,8 +485,10 @@ async def forecast(lat: float, lon: float, day: int = 0, tz: str | None = None) 
 async def forecast_range(lat: float, lon: float, start: str, end: str, tz: str | None = None) -> dict:
     """A trip window from whichever provider answers. tz: the DESTINATION's zone, from
     the phone's geocoder; without it the backup reads local days off the longitude."""
+    # No PRIMARY_S here: packing waits 120 s on the phone, and a trip past MET's ~9.5
+    # days has no backup at all, so Open-Meteo keeps its own 20 s (pre-push gate).
     try:
-        wx = await asyncio.wait_for(fetch_range(lat, lon, start, end), PRIMARY_S)
+        wx = await fetch_range(lat, lon, start, end)
     except Exception as first:
         import metno
         try:

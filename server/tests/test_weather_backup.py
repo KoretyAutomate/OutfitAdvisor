@@ -404,7 +404,23 @@ def test_a_hanging_primary_leaves_the_backup_its_turn(monkeypatch):
     monkeypatch.setattr(metno, "fetch_day", met_day)
     monkeypatch.setattr(metno, "fetch_range", met_range)
     assert run(weather.forecast(1, 2))["provider"] == "met.no"
-    assert run(weather.forecast_range(1, 2, "2026-12-02", "2026-12-03"))["provider"] == "met.no"
+
+
+def test_a_slow_primary_still_packs_a_long_trip(monkeypatch):
+    """Packing waits 120 s on the phone and a trip past MET's horizon has no backup:
+    Open-Meteo keeps its own timeout there, never the advice deadline (pre-push gate)."""
+    import asyncio
+
+    async def slow(*a):
+        await asyncio.sleep(0.2)
+        return {"mode": "forecast", "days": [], "summary": {}}
+
+    async def met_range(*a):
+        raise ValueError("met.no does not cover the whole window")
+    monkeypatch.setattr(weather, "PRIMARY_S", 0.05)
+    monkeypatch.setattr(weather, "fetch_range", slow)
+    monkeypatch.setattr(metno, "fetch_range", met_range)
+    assert run(weather.forecast_range(1, 2, "2026-12-02", "2026-12-20"))["provider"] == "open-meteo"
 
 
 def test_both_deadlines_fit_the_apps_wait():

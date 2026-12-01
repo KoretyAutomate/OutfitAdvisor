@@ -19,14 +19,17 @@ for the log. Verified against the live API 2026-12-01; the differences that matt
 """
 
 import datetime as dt
+import os
 import re
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
 import httpx
+from pydantic import BeforeValidator
 
 import weather
 
-URL = "https://api.met.no/weatherapi/locationforecast/2.0/complete"
+URL = os.environ.get("OA_METNO_URL", "https://api.met.no/weatherapi/locationforecast/2.0/complete")
 USER_AGENT = "personal-weather-client/1.0 (+https://github.com)"
 TIMEOUT_S = 8
 
@@ -50,9 +53,25 @@ def wmo(symbol: str | None) -> int | None:
     if not symbol:
         return None
     base = re.sub(r"_(day|night|polartwilight)$", "", symbol)
-    if "thunder" in base:
-        return THUNDER_WMO
+    if base.endswith("andthunder"):
+        # Snow with thunder keeps its snow code: isSnow drives the snow-gear rules,
+        # and thunder only changes the words (pre-push gate). Rain or sleet with
+        # thunder is a thunderstorm, which is wet.
+        under = SYMBOL_WMO.get(base[: -len("andthunder")])
+        return under if under in weather.SNOW_CODES else THUNDER_WMO
     return SYMBOL_WMO.get(base)
+
+
+def zone_name(v: object) -> str | None:
+    """A request's zone, if it is shaped like an IANA name; whether it EXISTS is
+    zone()'s question, which falls back to the longitude rather than failing."""
+    return v if isinstance(v, str) and _IANA.match(v) else None
+
+
+# A request field: the phone's IANA zone, for the backup only (MET speaks UTC; the day and
+# its hours are the wearer's). Malformed is None, never a 422 — the morning push must not
+# fail over a clock.
+Zone = Annotated[str | None, BeforeValidator(zone_name)]
 
 
 def zone(tz: str | None, lon: float) -> tuple[dt.tzinfo, str]:

@@ -401,3 +401,27 @@ def test_a_hanging_primary_leaves_the_backup_its_turn(monkeypatch):
 
 def test_both_deadlines_fit_the_apps_wait():
     assert weather.PRIMARY_S + metno.TIMEOUT_S < 30, "app/www/index.html waits 30 s without a closet"
+
+
+def test_snow_with_thunder_is_still_snow():
+    """isSnow drives the snow-gear rules; thunder only changes the words (pre-push gate)."""
+    for s in ("snowandthunder", "heavysnowshowersandthunder_day", "lightsnowandthunder"):
+        assert metno.wmo(s) in weather.SNOW_CODES, s
+    for s in ("rainandthunder", "lightsleetandthunder", "heavyrainshowersandthunder_night"):
+        assert metno.wmo(s) == metno.THUNDER_WMO and metno.wmo(s) in weather.RAIN_CODES, s
+
+
+def test_a_snowy_thunderstorm_day_keeps_its_snow(fake_met):
+    fake_met["ts"] = series(symbol=lambda t: "heavysnowshowersandthunder_day" if t.hour == 12 else "cloudy")
+    assert run(metno.fetch_day(0, 0, 1, "Asia/Tokyo"))["isSnow"] is True
+
+
+def test_the_backup_endpoint_is_configurable(monkeypatch):
+    import importlib
+    monkeypatch.setenv("OA_METNO_URL", "https://example.invalid/forecast")
+    try:
+        assert importlib.reload(metno).URL == "https://example.invalid/forecast"
+    finally:
+        monkeypatch.delenv("OA_METNO_URL")
+        importlib.reload(metno)
+    assert metno.URL == "https://api.met.no/weatherapi/locationforecast/2.0/complete"

@@ -16,6 +16,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 import garment
+import metno
 import season
 import taste
 import vocab
@@ -343,17 +344,12 @@ class AdviceRequest(BaseModel):
     # lighter. A bounded float, so it adds no prompt-injection surface. The phone
     # owns the rating history; the server stays stateless and just applies it.
     tempOffset: float = Field(0.0, ge=-6, le=6)
-    # The hour a calendar event keeps the wearer out until, read on the phone
-    # (user, 2026-10-10): the day is dressed for 08:00-19:00 unless an evening event
-    # runs later. An hour, nothing else — the event's title and place stay on the
-    # phone. Out of range is dropped, never a 422: the morning push must not fail
-    # over a calendar.
+    # The hour a calendar event keeps the wearer out until, read on the phone (user,
+    # 2026-10-10): the day is dressed for 08:00-19:00 unless an evening event runs later. An
+    # hour, nothing else — the event's title and place stay on the phone. Out of range is
+    # dropped, never a 422: the morning push must not fail over a calendar.
     outUntil: int | None = None
-    # The phone's IANA timezone ("America/New_York"), for the backup forecast only:
-    # MET Norway speaks UTC, and the day and its hours are the wearer's (2026-12-01).
-    # Anything not shaped like a zone name is dropped, never a 422 — the morning push
-    # must not fail over a clock.
-    tz: str | None = None
+    tz: metno.Zone = None  # the phone's IANA zone, for the backup forecast (2026-12-01)
     # What they wore lately, {item id: days ago}, from the phone's wear log
     # (2026-10-11): the advisor avoids repeating yesterday when something else suits.
     recent: dict[str, int] = Field(default_factory=dict, max_length=80)
@@ -440,13 +436,6 @@ class AdviceRequest(BaseModel):
         except (TypeError, ValueError):
             return None
         return h if 20 <= h <= 24 else None
-
-    @field_validator("tz", mode="before")
-    @classmethod
-    def _zone_name(cls, v):
-        # Shape only, here: whether the zone EXISTS is metno.zone's question, which
-        # falls back to the longitude rather than failing.
-        return v if isinstance(v, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_+\-/]{0,63}", v) else None
 
     # `before`, so an explicit null from a build that sends the field unset reaches
     # this instead of pydantic's dict_type rejection. That would have been a 422 on

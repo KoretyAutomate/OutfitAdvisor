@@ -12,10 +12,24 @@ import llm
 import metno
 import weather
 from schemas import AdviceRequest
-from tests.test_feels_like import day
-from tests.test_packing_started import CHINOS, TEE
 
 TOKYO = ZoneInfo("Asia/Tokyo")
+NY = ZoneInfo("America/New_York")
+ANCH = {"warmthScale": "home", "warmthAnchors": [0.7, 12.9, 25.6]}
+TEE = {"id": "itm-00000010", "label": "tee", "category": "base", "group": "tops", "type": "t_shirt",
+       "roles": ["base"], "colors": ["white"], "warmth": 1, "formality": ["casual"], "waterproof": False,
+       "availableCount": 3, **ANCH}
+CHINOS = {"id": "itm-00000001", "label": "chinos", "category": "bottoms", "group": "bottoms", "type": "chinos",
+          "roles": ["bottoms"], "colors": ["navy"], "warmth": 2, "formality": ["casual"], "waterproof": False,
+          "availableCount": 2, **ANCH}
+
+
+def day(**kw):
+    """An Open-Meteo-shaped day, as weather.fetch_weather returns."""
+    return {"date": "2026-12-01", "timezone": "UTC", "code": 3, "emoji": "☁", "desc": "Overcast",
+            "lo": 10, "hi": 20, "swing": 10, "feelsLo": 8, "feelsHi": 25, "rain": 0, "wind": 9,
+            "morning": 14, "midday": 20, "evening": 15, "isSnow": False, "isRain": False,
+            "hours": [[8, 14.0, 12.0], [13, 20.0, 19.0], [19, 15.0, 13.0]], **kw}
 
 
 def _iso(t: dt.datetime) -> str:
@@ -121,8 +135,8 @@ def test_tomorrow_is_the_wearers_local_day(fake_met):
 
 
 def test_the_same_series_in_another_zone_is_another_day():
-    """UTC read as Tokyo vs as New York: the hours shift by 14, so 08:00 is a
-    different record."""
+    """UTC read as Tokyo vs as New York: 08:00 is a different record — 14 hours apart
+    in winter, 13 in summer, so the expected hour is worked out, not assumed."""
     async def go():
         import unittest.mock as m
         with m.patch.object(metno, "_series", new=m.AsyncMock(return_value=series())):
@@ -131,7 +145,8 @@ def test_the_same_series_in_another_zone_is_another_day():
         return a, b
     a, b = run(go())
     assert a["morning"] == 8
-    assert b["morning"] == (8 + 14) % 24, "08:00 in New York is 22:00 in Tokyo (EST)"
+    ny8 = dt.datetime.combine(dt.datetime.now(NY).date() + dt.timedelta(days=1), dt.time(8), NY)
+    assert b["morning"] == ny8.astimezone(TOKYO).hour, "New York's 08:00, read off the Tokyo-hour fixture"
 
 
 def test_the_days_sky_is_its_most_severe_hour(fake_met):
@@ -359,3 +374,30 @@ def test_packing_survives_open_meteo_being_down(monkeypatch):
         "lat": 35.68, "lon": 139.77, "start": (today + dt.timedelta(days=2)).isoformat(),
         "end": (today + dt.timedelta(days=4)).isoformat(), "closet": [TEE, CHINOS]})
     assert r.status_code == 200 and r.json()["trip"]["nDays"] == 3
+
+
+def test_a_hanging_primary_leaves_the_backup_its_turn(monkeypatch):
+    """Open-Meteo hanging, not refusing: it gets PRIMARY_S, then MET Norway answers —
+    inside the app's 30 s, not after Open-Meteo's own 15 s timeout (pre-push gate)."""
+    import asyncio
+
+    async def hang(*a):
+        await asyncio.sleep(5)
+        return day()
+
+    async def met_day(lat, lon, d, tz):
+        return day(provider="met.no")
+
+    async def met_range(lat, lon, s, e):
+        return {"mode": "forecast", "days": [], "summary": {}, "provider": "met.no"}
+    monkeypatch.setattr(weather, "PRIMARY_S", 0.05)
+    monkeypatch.setattr(weather, "fetch_weather", hang)
+    monkeypatch.setattr(weather, "fetch_range", hang)
+    monkeypatch.setattr(metno, "fetch_day", met_day)
+    monkeypatch.setattr(metno, "fetch_range", met_range)
+    assert run(weather.forecast(1, 2))["provider"] == "met.no"
+    assert run(weather.forecast_range(1, 2, "2026-12-02", "2026-12-03"))["provider"] == "met.no"
+
+
+def test_both_deadlines_fit_the_apps_wait():
+    assert weather.PRIMARY_S + metno.TIMEOUT_S < 30, "app/www/index.html waits 30 s without a closet"

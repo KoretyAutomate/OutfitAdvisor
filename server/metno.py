@@ -28,7 +28,7 @@ import weather
 
 URL = "https://api.met.no/weatherapi/locationforecast/2.0/complete"
 USER_AGENT = "personal-weather-client/1.0 (+https://github.com)"
-TIMEOUT_S = 10
+TIMEOUT_S = 8
 
 # symbol_code (its _day / _night / _polartwilight suffix removed) -> WMO code.
 # Sleet has no WMO twin: it is wet, so it maps to freezing rain (isRain), never snow.

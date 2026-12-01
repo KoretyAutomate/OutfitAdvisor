@@ -89,7 +89,14 @@ const WX = {lo: 2, hi: 8, desc: "Cloudy", rain: 0, wind: 3, code: 3, emoji: "☁
   const b = ev("window.__b");
   const zone = ev("Intl.DateTimeFormat().resolvedOptions().timeZone");
   check("the phone's IANA zone goes with the request", b && b.tz === zone && !!zone, {sent: b && b.tz, zone});
+  ev(`state.city="Tokyo"`);
+  answer(`throw new TypeError("Failed to fetch");`, true);
+  await ask();
+  check("a typed city sends no zone: the phone's clock is not that city's", !("tz" in ev("window.__b")), ev("window.__b"));
+  ev(`state.city=""`);
   const html = fs.readFileSync(HTML, "utf8");
+  check("without a closet the app waits long enough for the server's backup",
+    html.includes("ctl.abort(),cl.length?600000:30000)"));
   check("run() toasts the failure's own words", html.includes(`toast(FAIL_SAYS[res.why||"unreachable"])`));
   check("the old blanket toast is gone", !html.includes(`toast("Can't reach the DGX — check Tailscale is connected")`));
 

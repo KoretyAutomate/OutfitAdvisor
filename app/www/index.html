@@ -4221,10 +4221,15 @@ async function getAdvice(lat,lon){
     // "advice ok ... 34.99s" while the user saw "offline estimate" and concluded
     // the LLM was down (2026-08-13). Ten minutes since 2026-10-23: the server tries
     // every combination before a rule gives way ("I don't care if it takes 10 minutes").
-    const ctl=new AbortController(); const to=setTimeout(()=>ctl.abort(),cl.length?600000:15000);
+    // 30s without a closet since 2026-12-01: room for the server to give up on one
+    // forecast (weather.PRIMARY_S) and ask the backup (metno.TIMEOUT_S).
+    const ctl=new AbortController(); const to=setTimeout(()=>ctl.abort(),cl.length?600000:30000);
     const body={lat,lon,gender:state.gender,style:kindStyle,day:0,tempOffset};
     // The phone's zone, for the server's backup forecast, which speaks UTC (2026-12-01).
-    try{ const z=Intl.DateTimeFormat().resolvedOptions().timeZone; if(z) body.tz=z; }catch(_){}
+    // Only for "my location": a typed city may be in another zone, and the phone's
+    // clock would put its hours on the wrong day (pre-push gate) — the server then
+    // reads that city's zone from its longitude instead.
+    if(!state.city){ try{ const z=Intl.DateTimeFormat().resolvedOptions().timeZone; if(z) body.tz=z; }catch(_){} }
     if(kind) body.occasion=kind;
     if(outUntil) body.outUntil=outUntil;
     // What they wore lately, {id: days ago}, so the advisor can avoid yesterday's

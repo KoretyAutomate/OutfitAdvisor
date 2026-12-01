@@ -462,11 +462,17 @@ def with_plan(w: dict, out_until: int | None = None) -> dict:
 # failing raises Open-Meteo's error, which the endpoints turn into 503 as before.
 # fetch_weather / fetch_range are looked up at call time, so a test that replaces
 # them still drives these.
+# How long Open-Meteo gets before the backup is asked. It answers in well under a
+# second, and refused fast when overloaded; a HANG would otherwise spend its own 15 s
+# timeout and leave the backup no time inside the app's 30 s (pre-push gate).
+PRIMARY_S = 8
+
+
 async def forecast(lat: float, lon: float, day: int = 0, tz: str | None = None) -> dict:
     """One day's weather from whichever provider answers. tz: the phone's IANA zone,
     which only the backup needs (MET Norway speaks UTC)."""
     try:
-        w = await fetch_weather(lat, lon, day)
+        w = await asyncio.wait_for(fetch_weather(lat, lon, day), PRIMARY_S)
     except Exception as first:
         import metno
         try:
@@ -480,7 +486,7 @@ async def forecast_range(lat: float, lon: float, start: str, end: str) -> dict:
     """A trip window from whichever provider answers. No zone: the phone's is home,
     not the destination's, so the backup reads local days from the longitude."""
     try:
-        wx = await fetch_range(lat, lon, start, end)
+        wx = await asyncio.wait_for(fetch_range(lat, lon, start, end), PRIMARY_S)
     except Exception as first:
         import metno
         try:

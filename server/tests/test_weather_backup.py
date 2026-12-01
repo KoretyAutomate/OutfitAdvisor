@@ -452,3 +452,29 @@ def test_a_dateline_destination_reads_its_own_day():
     assert metno.zone(None, -171.8)[1] == "UTC-11"
     z, name = metno.zone("Pacific/Apia", -171.8)
     assert name == "Pacific/Apia" and dt.datetime(2026, 12, 1, 12, tzinfo=dt.UTC).astimezone(z).day == 2
+
+
+def test_snow_then_showers_is_still_a_snow_day(fake_met):
+    """The day's code names its most severe hour (81, showers); isSnow comes from every
+    hour, or the snow-gear rules never see the morning's snow (pre-push gate)."""
+    fake_met["ts"] = series(symbol=lambda t: "snow" if t.hour < 10 else "rainshowers_day")
+    d = run(metno.fetch_day(0, 0, 1, "Asia/Tokyo"))
+    assert d["code"] == 81 and d["isSnow"] is True and d["isRain"] is True
+    r = run(metno.fetch_range(0, 139.69, _local(1), _local(2)))
+    assert all(x["isSnow"] for x in r["days"]) and r["summary"]["isSnow"] is True
+
+
+def test_no_probability_is_never_written_as_zero_percent():
+    import engine
+    import packlist
+    w = weather.with_plan(day(rain=0, rainKnown=False, isRain=True, desc="Heavy rain", code=65, swing=4, lo=10, hi=14))
+    prompt = llm.build_prompt(w, "man", "casual")
+    assert "rain 0%" not in prompt and "(0%)" not in prompt and "chance not given" in prompt
+    tip = engine.recommend(w, "man", "casual")["tip"]
+    assert tip.startswith("Rain likely") and "0%" not in tip, tip
+    assert engine.rain_pct(day(rain=70)) == "70%", "a known probability is still a percentage"
+    d0 = {"date": "2026-12-02", "lo": 9, "hi": 14, "desc": "Heavy rain", "rain": 0, "rainKnown": False,
+          "wind": 3, "code": 65, "emoji": "🌧️", "isSnow": False, "isRain": True}
+    summary = weather._summarize([d0], "forecast", "UTC+9")
+    p = packlist._pack_prompt(([d0], summary), packlist.Trip("man", ("casual",), "vacation"), [TEE])
+    assert "2026-12-02: 9C-14C, heavy rain, rain chance not given" in p and "rain 0%" not in p

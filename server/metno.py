@@ -142,6 +142,13 @@ def _code(recs: list[dict]) -> int:
     return max(codes) if codes else 3
 
 
+def _flags(recs: list[dict]) -> dict:
+    """Snow and rain from EVERY hour, not from the one code that names the day: snow
+    then showers is code 81, and isSnow is what the snow-gear rules read (pre-push gate)."""
+    codes = {r["code"] for r in recs}
+    return {"isSnow": bool(codes & weather.SNOW_CODES), "isRain": bool(codes & weather.RAIN_CODES)}
+
+
 def _rain_known(recs: list[dict]) -> bool:
     return any(r["pop"] is not None for r in recs)
 
@@ -191,8 +198,7 @@ async def fetch_day(lat: float, lon: float, day: int = 0, tz: str | None = None)
         "morning": hour_temp(8),
         "midday": hour_temp(13),
         "evening": hour_temp(19),
-        "isSnow": code in weather.SNOW_CODES,
-        "isRain": code in weather.RAIN_CODES,
+        **_flags(recs),
         "hours": hours,
         "provider": "met.no",
     }
@@ -218,7 +224,7 @@ async def fetch_range(lat: float, lon: float, start: str, end: str, tz: str | No
         lo, hi = _extremes(recs)
         days.append({**weather._day(date=date, code=_code(recs), lo=lo, hi=hi,
                                     rain=_rain(recs), wind=max(r["wind"] for r in recs)),
-                     "rainKnown": _rain_known(recs)})
+                     **_flags(recs), "rainKnown": _rain_known(recs)})
     if not days:
         raise ValueError("empty window")
     summary = weather._summarize(days, "forecast", name)

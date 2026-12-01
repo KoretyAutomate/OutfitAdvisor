@@ -190,7 +190,7 @@ def _tip(w: dict) -> str:
             "by midday and add back in the evening."
         )
     if _is_wet(w):
-        return f"Rain likely ({w['rain']}%) — take an umbrella."
+        return f"Rain likely ({rain_pct(w)}) — take an umbrella."
     if w["wind"] >= 8:
         return f"Strong wind ({w['wind']} m/s) — a windproof outer makes a real difference."
     if w["hi"] >= 28:
@@ -229,3 +229,10 @@ def outfit_to_bullets(o: dict) -> str:
         f"• Accessories: {o['accessories']}\n\n"
         f"💡 {o['tip']}"
     )
+
+
+def rain_pct(w: dict) -> str:
+    """The chance of rain as a person or the model reads it. The backup forecast has
+    none outside the Nordics (rainKnown False), and "0%" beside "heavy rain" is a
+    contradiction (pre-push gate, 2026-12-01)."""
+    return f"{w['rain']}%" if w.get("rainKnown", True) else "chance not given"

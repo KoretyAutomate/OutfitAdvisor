@@ -478,3 +478,21 @@ def test_no_probability_is_never_written_as_zero_percent():
     summary = weather._summarize([d0], "forecast", "UTC+9")
     p = packlist._pack_prompt(([d0], summary), packlist.Trip("man", ("casual",), "vacation"), [TEE])
     assert "2026-12-02: 9C-14C, heavy rain, rain chance not given" in p and "rain 0%" not in p
+
+
+def test_mets_own_spellings_of_thundersnow_stay_snow():
+    """MET's legend has "lightssnowshowersandthunder" — a double s (pre-push gate)."""
+    assert metno.wmo("lightssnowshowersandthunder_day") in weather.SNOW_CODES
+    assert metno.wmo("lightssleetshowersandthunder_night") == metno.THUNDER_WMO
+
+
+def test_a_slow_drip_from_met_is_cut_off_whole(monkeypatch):
+    import asyncio
+
+    async def drip(lat, lon):
+        await asyncio.sleep(5)
+        return series()
+    monkeypatch.setattr(metno, "TIMEOUT_S", 0.05)
+    monkeypatch.setattr(metno, "_fetch_series", drip)
+    with pytest.raises(asyncio.TimeoutError):
+        run(metno.fetch_day(0, 0, 1, "Asia/Tokyo"))

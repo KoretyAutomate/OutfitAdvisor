@@ -18,6 +18,7 @@ for the log. Verified against the live API 2026-12-01; the differences that matt
      and coordinates at most 4 decimals.
 """
 
+import asyncio
 import datetime as dt
 import os
 import re
@@ -46,6 +47,9 @@ SYMBOL_WMO = {
     "lightsleetshowers": 66, "sleetshowers": 67, "heavysleetshowers": 67,
     "lightsnow": 71, "snow": 73, "heavysnow": 75,
     "lightsnowshowers": 85, "snowshowers": 85, "heavysnowshowers": 86,
+    # MET's own legend spells two thunder symbols with a double s
+    # ("lightssnowshowersandthunder", "lightssleetshowersandthunder"); kept as written.
+    "lightssnowshowers": 85, "lightssleetshowers": 66,
 }
 THUNDER_WMO = 95
 _IANA = re.compile(r"^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$")
@@ -91,6 +95,12 @@ def zone(tz: str | None, lon: float) -> tuple[dt.tzinfo, str]:
 
 
 async def _series(lat: float, lon: float) -> list[dict]:
+    # httpx's timeout bounds each step, not the whole: a slow drip of chunks could
+    # outlast the app's wait. The deadline is on the request entire (pre-push gate).
+    return await asyncio.wait_for(_fetch_series(lat, lon), TIMEOUT_S)
+
+
+async def _fetch_series(lat: float, lon: float) -> list[dict]:
     async with httpx.AsyncClient(timeout=TIMEOUT_S, headers={"User-Agent": USER_AGENT}) as client:
         r = await client.get(URL, params={"lat": round(lat, 4), "lon": round(lon, 4)})
         r.raise_for_status()

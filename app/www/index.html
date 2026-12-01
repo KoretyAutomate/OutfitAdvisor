@@ -1969,7 +1969,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.63";
+const WEB_BUILD="1.64";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -4141,6 +4141,24 @@ function syncGoBtn(){
 }
 
 /* ───────── advice (DGX primary, on-device fallback) ───────── */
+/* What failed, said plainly (user, 2026-12-01: "it's telling me I can't reach the
+   server" — the DGX had answered "weather unavailable" while Open-Meteo was down).
+   Only a request that got NO answer is "can't reach the DGX". */
+const FAIL_SAYS={
+  weather:"The weather service is down — try again in a few minutes",
+  server:"The DGX answered with an error — try again",
+  unreachable:"Can't reach the DGX — check Tailscale is connected"};
+const FAIL_NONE={weather:"None — no forecast to dress for", server:"None — the advisor hit a problem",
+  unreachable:"None — couldn't reach the advisor"};
+async function serverError(r){
+  let detail="";
+  try{ const j=await r.json(); detail=typeof j.detail==="string"?j.detail:""; }catch(_){}
+  return Object.assign(new Error("server "+r.status),{status:r.status,detail});
+}
+function adviceFailure(e){
+  if(!(e&&e.status)) return "unreachable";
+  return e.status===503&&/weather/i.test(e.detail||"")?"weather":"server";
+}
 /* What they wore lately (2026-10-11): {itemId: local days ago} over the last week,
    for the advisor's "avoid repeating yesterday". Days by the local calendar, so a
    wear at 23:00 is "yesterday" the next morning. Twin: daysAgo in AdviceWorker.kt. */
@@ -4205,6 +4223,8 @@ async function getAdvice(lat,lon){
     // every combination before a rule gives way ("I don't care if it takes 10 minutes").
     const ctl=new AbortController(); const to=setTimeout(()=>ctl.abort(),cl.length?600000:15000);
     const body={lat,lon,gender:state.gender,style:kindStyle,day:0,tempOffset};
+    // The phone's zone, for the server's backup forecast, which speaks UTC (2026-12-01).
+    try{ const z=Intl.DateTimeFormat().resolvedOptions().timeZone; if(z) body.tz=z; }catch(_){}
     if(kind) body.occasion=kind;
     if(outUntil) body.outUntil=outUntil;
     // What they wore lately, {id: days ago}, so the advisor can avoid yesterday's
@@ -4253,7 +4273,8 @@ async function getAdvice(lat,lon){
       headers:{"Content-Type":"application/json","X-OA-Client":"app/"+APP_VERSION+"/w"+WEB_BUILD},
       signal:ctl.signal,body:JSON.stringify(body)});
     clearTimeout(to);
-    if(!r.ok) throw new Error("server "+r.status);
+    // The server ANSWERED: say what it said, not that it could not be reached.
+    if(!r.ok) throw await serverError(r);
     const d=await r.json();
     // What the wardrobe could not cover today, written down for the shopping list.
     // Fire-and-forget: a failure to record evidence must never cost the advice.
@@ -4275,6 +4296,7 @@ async function getAdvice(lat,lon){
     // With the closet declared complete, only advice made FROM the closet may be
     // shown again — a generic answer saved earlier names clothes they do not own
     // (pre-push reviewer, 2026-10-11).
+    const why=adviceFailure(e);
     const kept=await savedToday();
     // …and only for the SAME place: after a change of city, another city's advice
     // and forecast would be shown under the new name (pre-push reviewer).
@@ -4287,19 +4309,19 @@ async function getAdvice(lat,lon){
     // only while no schedule is set.
     const sameDay=!kept||fitsKind(kept,kind,kindStyle);
     const saved=kept&&samePlace&&sameDay&&(!closetComplete||kept.closetUsed)?closetOnlyView(kept):null;
-    if(saved&&saved.weather) return {...saved,source:"saved"};
+    if(saved&&saved.weather) return {...saved,source:"saved",why};
     let w;
     try{ w=planWindow(await fetchWeatherLocal(lat,lon),outUntil); }
-    catch(e2){ throw new Error(friendly(e2)); }
-    if(saved) return {...saved,weather:w,source:"saved"};
+    catch(e2){ throw new Error(why==="weather"?FAIL_SAYS.weather+".":friendly(e2)); }
+    if(saved) return {...saved,weather:w,source:"saved",why};
     const none={};
-    for(const k of CATS) none[k]="None — couldn't reach the advisor";
+    for(const k of CATS) none[k]=FAIL_NONE[why];
     none.tip="";
     // Stamped with what was asked for, like a fresh answer: an unchanged resume must
     // not take it for another day's advice and ask again (pre-push reviewer, 2026-10-12).
     return {at,weather:w,outfit:none,source:"offline",closetUsed:false,picks:null,occasion:kind,style:kindStyle,
-            closetSent:cl.length>0,missing:[],
-            text:"• Couldn't reach your advisor just now — try again in a moment."};
+            closetSent:cl.length>0,missing:[],why,
+            text:"• "+FAIL_SAYS[why]+"."};
   }
 }
 
@@ -4348,7 +4370,8 @@ function renderOutfit(o,text,source,res){
   $("outfitCard").style.display="block";
   $("aiText").textContent=text||"";
   const b=$("srcBadge"); b.style.display="inline-block";
-  if(source==="offline"){ b.textContent="offline"; b.className="chip off"; }
+  // "offline" only when nothing answered; the DGX answering with a problem is not that.
+  if(source==="offline"){ b.textContent={weather:"no forecast",server:"advisor error"}[res&&res.why]||"offline"; b.className="chip off"; }
   else if(source==="saved"){ b.textContent="saved earlier today"; b.className="chip off"; }
   // Re-dressed on the phone after a gender or style change. Not the LLM's answer
   // any more, and not a connection failure either — saying "AI · 122B" over an
@@ -4957,7 +4980,7 @@ async function run(){
     // Only a fresh answer replaces the day's advice: offline, the morning's stands.
     if(res.source!=="offline"&&res.source!=="saved") await saveToday(res,"app");
     if($("todayFrom")) $("todayFrom").style.display="none";
-    if(res.source==="offline"||res.source==="saved") toast("Can't reach the DGX — check Tailscale is connected");
+    if(res.source==="offline"||res.source==="saved") toast(FAIL_SAYS[res.why||"unreachable"]);
     $("wxCard").scrollIntoView({behavior:"smooth",block:"nearest"});
   }catch(e){ err(friendly(e)); }
   // Restored from what is NOW on screen, not from the label captured before the

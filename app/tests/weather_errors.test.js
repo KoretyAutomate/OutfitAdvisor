@@ -89,11 +89,32 @@ const WX = {lo: 2, hi: 8, desc: "Cloudy", rain: 0, wind: 3, code: 3, emoji: "☁
   const b = ev("window.__b");
   const zone = ev("Intl.DateTimeFormat().resolvedOptions().timeZone");
   check("the phone's IANA zone goes with the request", b && b.tz === zone && !!zone, {sent: b && b.tz, zone});
-  ev(`state.city="Tokyo"`);
+  ev(`state.city="Tokyo"; state.cityTz=""`);
   answer(`throw new TypeError("Failed to fetch");`, true);
   await ask();
-  check("a typed city sends no zone: the phone's clock is not that city's", !("tz" in ev("window.__b")), ev("window.__b"));
-  ev(`state.city=""`);
+  check("a typed city with no known zone sends none: the phone's clock is not that city's",
+    !("tz" in ev("window.__b")), ev("window.__b"));
+  ev(`state.cityTz="Asia/Tokyo"`);
+  await ask();
+  check("a typed city sends its own zone", ev("window.__b").tz === "Asia/Tokyo", ev("window.__b"));
+  ev(`state.city=""; state.cityTz=""`);
+
+  console.log("\n--- 4b. the geocoder's zone, and rain without a probability --------");
+  ev(`fetchT = async () => ({json: async () => ({results:[{name:"Apia", latitude:-13.83, longitude:-171.76,
+      country_code:"WS", country:"Samoa", timezone:"Pacific/Apia"}]})})`);
+  const g = await ev(`geocode("Apia")`);
+  check("geocode carries the place's own zone", g.tz === "Pacific/Apia", g);
+  const gm = await ev(`geocodeMany("Apia")`);
+  check("geocodeMany carries it too", JSON.stringify(gm).includes("Pacific/Apia"), gm);
+  const html0 = fs.readFileSync(HTML, "utf8");
+  check("a trip's zone goes with its packing request", html0.includes("...(trip.tz?{tz:trip.tz}:{})"));
+  check("a found destination keeps its zone",
+    (html0.match(/tsheet\.trip\.tz=g\.tz\|\|""/g) || []).length === 2 && html0.includes(`tz:v.tz||""`));
+  ev(`renderWeather(${JSON.stringify({...WX, rain: 0, isRain: true, rainKnown: false})})`);
+  const chips = ev(`$("wxChips").innerHTML`);
+  check("rain with no probability shows 'rain', not 'rain 0%'", /chip rain">rain<\/span>/.test(chips) && !/rain 0%/.test(chips));
+  ev(`renderWeather(${JSON.stringify({...WX, rain: 70, isRain: true})})`);
+  check("a known probability still shows", /rain 70%/.test(ev(`$("wxChips").innerHTML`)));
   const html = fs.readFileSync(HTML, "utf8");
   check("without a closet the app waits long enough for the server's backup",
     html.includes("ctl.abort(),cl.length?600000:30000)"));

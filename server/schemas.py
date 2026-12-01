@@ -535,10 +535,10 @@ class PackingRequest(BaseModel):
         default_factory=lambda: ["casual"], min_length=1, max_length=3
     )
     closet: list[ClosetItem] | None = Field(None, max_length=100)
-    # How far the destination is from home, in km — a DISTANCE, not a place. From
-    # ~300 km the trip starts and ends in a cabin, and day 1 is dressed for that
-    # (2026-09-07). Optional: an older app simply gets no travel day.
+    # How far the destination is from home, in km — a DISTANCE, not a place. From ~300 km the trip starts
+    # and ends in a cabin, and day 1 is dressed for that (2026-09-07). Optional: an older app gets no travel day.
     travelKm: float | None = Field(None, ge=0, le=25000)
+    tz: metno.Zone = None  # the destination's zone, for the backup; no more than its coordinates say
     # The traveller's OWN calendar date. Once the trip is under way the phone is at
     # the destination, and "today" there can be tomorrow here: a Tokyo morning is
     # still yesterday evening on this server (the pre-push reviewer, 2026-09-10).

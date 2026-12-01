@@ -297,7 +297,7 @@ async def packing(req: PackingRequest):
             # end and say so, rather than letting Open-Meteo 400 the whole request.
             end = min(req.end, horizon)
             truncated = end < req.end
-            wx = await weather.forecast_range(req.lat, req.lon, start.isoformat(), end.isoformat())
+            wx = await weather.forecast_range(req.lat, req.lon, start.isoformat(), end.isoformat(), req.tz)
     except Exception as e:
         # PRIVACY: the httpx error text embeds the Open-Meteo URL — lat/lon and the
         # trip dates included. Log the TYPE only, exactly as /advice does.

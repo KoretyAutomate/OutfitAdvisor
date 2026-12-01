@@ -1322,7 +1322,8 @@ async function geocode(city){
   const q=geoParts(city)[0]||String(city||"");
   const r=await fetchT(15000,`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=${GEO_COUNT}&language=en`);
   const d=await r.json(); if(!d.results||!d.results.length) throw new Error(`Couldn't find "${city}".`);
-  const named=g=>({lat:g.latitude,lon:g.longitude,
+  // tz: the place's own IANA zone, for the server's backup forecast (2026-12-01).
+  const named=g=>({lat:g.latitude,lon:g.longitude,tz:g.timezone||"",
     place:[g.name,g.admin1,g.country_code].filter(Boolean).join(", "),
     regions:[g.admin1,g.admin2,g.admin3,g.admin4,g.country,g.country_code].filter(Boolean)});
   const all=d.results.map(named);
@@ -3260,7 +3261,7 @@ async function pickPlace(i){
   const g=placeMatches.list[i]; if(!g) return;
   // The stored pair is the one that was looked up, not whatever is in the boxes now.
   places.push({abbr:placeMatches.abbr, city:placeMatches.city,
-               place:g.place, lat:g.lat, lon:g.lon});
+               place:g.place, lat:g.lat, lon:g.lon, tz:g.tz||""});
   $("plAbbr").value=""; $("plCity").value=""; $("plMatches").innerHTML="";
   placeMatches={abbr:"",city:"",list:[]};
   await savePlaces();
@@ -3645,7 +3646,7 @@ async function triageCandidate(c){
   if(kpIsDestination){
     // Known: nothing is geocoded, and none of the name-matching guards below can
     // misfire on it. The model contributed only the travel judgement and the type.
-    g={lat:kp.lat, lon:kp.lon, place:kp.place, regions:[], alts:[]};
+    g={lat:kp.lat, lon:kp.lon, tz:kp.tz||"", place:kp.place, regions:[], alts:[]};
     t={...t, city:kp.city};
   }else{
     try{ g=await geocode(t.city); }catch(e){ return {decision:"ask", why:`couldn't place "${t.city}"`}; }
@@ -3683,7 +3684,7 @@ async function triageCandidate(c){
   const km=haversineKm(home.lat,home.lon,g.lat,g.lon);
   if(km<TRIP_MIN_KM) return {decision:"skip", why:`${Math.round(km)} km from home`};
   if(c.nights<1)     return {decision:"skip", why:"no overnight"};
-  return {decision:"trip", city:t.city, type:t.type, lat:g.lat, lon:g.lon,
+  return {decision:"trip", city:t.city, type:t.type, lat:g.lat, lon:g.lon, tz:g.tz||"",
           place:g.place, km:Math.round(km), why:t.reason||""};
 }
 
@@ -3794,7 +3795,7 @@ async function scanCalendar(){
     const v=await triageCandidate(c);
     if(v.decision==="trip"){
       trips.push({id:"trp-"+uuid(),calId:c.calId,title:c.title,start:c.start,end:c.end,
-        lat:v.lat,lon:v.lon,place:v.place||v.city,type:v.type,
+        lat:v.lat,lon:v.lon,tz:v.tz||"",place:v.place||v.city,type:v.type,
         styles:v.type==="business"?["smart","casual"]:["casual"],
         notifyDays:2,laundryBefore:false,packed:[],auto:true,km:v.km});
       decided.added++;
@@ -3828,7 +3829,7 @@ async function geocodeMany(city){
   // so without the code "Osaka, JP" and "Paris, FR" match nothing and a correctly
   // qualified destination ranks below the misses. The label keeps the long country
   // name because it is what a person reads; the codes ride alongside for matching.
-  const all=(d.results||[]).map(g=>({lat:g.latitude,lon:g.longitude,
+  const all=(d.results||[]).map(g=>({lat:g.latitude,lon:g.longitude,tz:g.timezone||"",
     place:[g.name,g.admin1,g.country].filter(Boolean).join(", "),
     regions:[g.admin1,g.admin2,g.admin3,g.admin4,g.country,g.country_code].filter(Boolean)}));
   // Same-named places at the SAME SPOT come back more than once; the second copy
@@ -4226,10 +4227,11 @@ async function getAdvice(lat,lon){
     const ctl=new AbortController(); const to=setTimeout(()=>ctl.abort(),cl.length?600000:30000);
     const body={lat,lon,gender:state.gender,style:kindStyle,day:0,tempOffset};
     // The phone's zone, for the server's backup forecast, which speaks UTC (2026-12-01).
-    // Only for "my location": a typed city may be in another zone, and the phone's
-    // clock would put its hours on the wrong day (pre-push gate) — the server then
-    // reads that city's zone from its longitude instead.
-    if(!state.city){ try{ const z=Intl.DateTimeFormat().resolvedOptions().timeZone; if(z) body.tz=z; }catch(_){} }
+    // The phone's clock is "my location"'s only: a typed city may be in another zone
+    // and sends ITS zone, from the geocoder — RAM only, like its coordinates (pre-push
+    // gate). Without one the server reads the zone off the longitude.
+    if(state.city){ if(state.cityTz) body.tz=state.cityTz; }
+    else{ try{ const z=Intl.DateTimeFormat().resolvedOptions().timeZone; if(z) body.tz=z; }catch(_){} }
     if(kind) body.occasion=kind;
     if(outUntil) body.outUntil=outUntil;
     // What they wore lately, {id: days ago}, so the advisor can avoid yesterday's
@@ -4359,7 +4361,8 @@ function renderWeather(w){
     :"";
   const chips=[];
   if(w.swing>=10) chips.push(`<span class="chip warn">${esc(w.swing)}° swing</span>`);
-  if(w.rain>=30||w.isRain) chips.push(`<span class="chip rain">rain ${esc(w.rain)}%</span>`);
+  // The backup forecast has no probability outside the Nordics (rainKnown false): "rain", not "rain 0%".
+  if(w.rain>=30||w.isRain) chips.push(`<span class="chip rain">rain${w.rainKnown===false?"":` ${esc(w.rain)}%`}</span>`);
   if(w.isSnow) chips.push(`<span class="chip rain">snow</span>`);
   if(w.wind>=8) chips.push(`<span class="chip warn">wind ${esc(w.wind)} m/s</span>`);
   $("wxChips").innerHTML=chips.join("");
@@ -4699,7 +4702,7 @@ function openTripSheet(trip,isNew,hint){
   $("tsCity").value=trip.place?trip.place.split(",")[0]:"";
   // what the city box currently NAMES — see syncCityToGeo
   tsheet.geo=(trip.place&&trip.lat!=null&&trip.lon!=null)
-    ? {lat:trip.lat,lon:trip.lon,place:trip.place,city:$("tsCity").value.trim()} : null;
+    ? {lat:trip.lat,lon:trip.lon,tz:trip.tz||"",place:trip.place,city:$("tsCity").value.trim()} : null;
   $("tsMatches").innerHTML=""; $("tsErr").textContent="";
   const h=$("tsHint");
   if(hint){ h.style.display="block"; h.textContent=`Your calendar says: "${hint}" — name the city so we can get its weather.`; }
@@ -4757,8 +4760,8 @@ async function findCity(){
 }
 function pickCity(i){
   const g=tsheet.matches[i]; if(!g) return;
-  tsheet.trip.lat=g.lat; tsheet.trip.lon=g.lon; tsheet.trip.place=g.place;
-  tsheet.geo={lat:g.lat,lon:g.lon,place:g.place,city:$("tsCity").value.trim()};
+  tsheet.trip.lat=g.lat; tsheet.trip.lon=g.lon; tsheet.trip.place=g.place; tsheet.trip.tz=g.tz||"";
+  tsheet.geo={lat:g.lat,lon:g.lon,tz:g.tz||"",place:g.place,city:$("tsCity").value.trim()};
   $("tsMatches").innerHTML="";
   const p=$("tsPlace"); p.style.display="block"; p.textContent="✓ "+g.place;
 }
@@ -4775,7 +4778,7 @@ function syncCityToGeo(){
   if(!tsheet) return;
   const typed=$("tsCity").value.trim(), g=tsheet.geo, p=$("tsPlace");
   if(g&&typed.toLowerCase()===g.city.toLowerCase()){
-    tsheet.trip.lat=g.lat; tsheet.trip.lon=g.lon; tsheet.trip.place=g.place;
+    tsheet.trip.lat=g.lat; tsheet.trip.lon=g.lon; tsheet.trip.place=g.place; tsheet.trip.tz=g.tz||"";
     p.style.display="block"; p.textContent="✓ "+g.place;
   }else{
     tsheet.trip.lat=null; tsheet.trip.lon=null; tsheet.trip.place="";
@@ -4802,6 +4805,8 @@ async function openPacking(trip){
     const ctl=new AbortController(); const to=setTimeout(()=>ctl.abort(),120000);
     const body={lat:trip.lat,lon:trip.lon,start:trip.start,end:trip.end,
                 type:trip.type,gender:state.gender,styles:trip.styles,
+                // The destination's zone from the geocoder, for the backup forecast.
+                ...(trip.tz?{tz:trip.tz}:{}),
                 // This phone's calendar date: at the destination it can be a day
                 // ahead of the server, and "the rest of the trip" starts here.
                 today:todayISO(),
@@ -4946,7 +4951,7 @@ async function run(){
     // geocode when the city changed OR when coords are absent (coords are never
     // persisted, so a saved city always re-geocodes on first use after launch)
     if(c && (c!==state.city || state.lat==null)){
-      state.city=c; state.useGps=false; const g=await geocode(c); state.lat=g.lat; state.lon=g.lon; state.place=g.place; await persist();
+      state.city=c; state.useGps=false; const g=await geocode(c); state.lat=g.lat; state.lon=g.lon; state.place=g.place; state.cityTz=g.tz||""; await persist();
     }
     // No city typed? Then GPS is what the user means — go and get it instead of
     // refusing. Coordinates are still never persisted (the RAM-only decision), so

@@ -482,15 +482,15 @@ async def forecast(lat: float, lon: float, day: int = 0, tz: str | None = None) 
     return {**w, "provider": w.get("provider", "open-meteo")}
 
 
-async def forecast_range(lat: float, lon: float, start: str, end: str) -> dict:
-    """A trip window from whichever provider answers. No zone: the phone's is home,
-    not the destination's, so the backup reads local days from the longitude."""
+async def forecast_range(lat: float, lon: float, start: str, end: str, tz: str | None = None) -> dict:
+    """A trip window from whichever provider answers. tz: the DESTINATION's zone, from
+    the phone's geocoder; without it the backup reads local days off the longitude."""
     try:
         wx = await asyncio.wait_for(fetch_range(lat, lon, start, end), PRIMARY_S)
     except Exception as first:
         import metno
         try:
-            return await metno.fetch_range(lat, lon, start, end)
+            return await metno.fetch_range(lat, lon, start, end, tz)
         except Exception:
             raise first from None
     return {**wx, "provider": wx.get("provider", "open-meteo")}

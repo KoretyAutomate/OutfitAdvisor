@@ -29,6 +29,9 @@ from pydantic import BeforeValidator
 
 import weather
 
+# A public API's address, fixed like Open-Meteo's (weather.BASE_URL): this service
+# has no .env, and a backup that ran only once configured would be off when needed.
+# OA_METNO_URL overrides it (a mirror, a test).
 URL = os.environ.get("OA_METNO_URL", "https://api.met.no/weatherapi/locationforecast/2.0/complete")
 USER_AGENT = "personal-weather-client/1.0 (+https://github.com)"
 TIMEOUT_S = 8
@@ -139,6 +142,10 @@ def _code(recs: list[dict]) -> int:
     return max(codes) if codes else 3
 
 
+def _rain_known(recs: list[dict]) -> bool:
+    return any(r["pop"] is not None for r in recs)
+
+
 def _rain(recs: list[dict]) -> int:
     pops = [r["pop"] for r in recs if r["pop"] is not None]
     return round(max(pops)) if pops else 0
@@ -177,6 +184,9 @@ async def fetch_day(lat: float, lon: float, day: int = 0, tz: str | None = None)
         "feelsLo": round(min(feels)) if feels else lo,
         "feelsHi": round(max(feels)) if feels else hi,
         "rain": _rain(recs),
+        # False where MET gives no probability (outside the Nordics): the phone shows
+        # "rain", not "rain 0%", while the rules read isRain (pre-push gate).
+        "rainKnown": _rain_known(recs),
         "wind": round(max(r["wind"] for r in recs)),
         "morning": hour_temp(8),
         "midday": hour_temp(13),
@@ -206,8 +216,9 @@ async def fetch_range(lat: float, lon: float, start: str, end: str, tz: str | No
                 date != today and min(r["hour"] for r in recs) > 6):
             raise ValueError("met.no does not cover the whole window")
         lo, hi = _extremes(recs)
-        days.append(weather._day(date=date, code=_code(recs), lo=lo, hi=hi,
-                                 rain=_rain(recs), wind=max(r["wind"] for r in recs)))
+        days.append({**weather._day(date=date, code=_code(recs), lo=lo, hi=hi,
+                                    rain=_rain(recs), wind=max(r["wind"] for r in recs)),
+                     "rainKnown": _rain_known(recs)})
     if not days:
         raise ValueError("empty window")
     summary = weather._summarize(days, "forecast", name)

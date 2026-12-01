@@ -296,11 +296,15 @@ def test_a_trip_falls_back_too(monkeypatch):
     async def om(*a):
         raise Down()
 
-    async def met(lat, lon, s, e):
+    seen = {}
+
+    async def met(lat, lon, s, e, tz=None):
+        seen["tz"] = tz
         return {"mode": "forecast", "days": [], "summary": {}, "provider": "met.no"}
     monkeypatch.setattr(weather, "fetch_range", om)
     monkeypatch.setattr(metno, "fetch_range", met)
-    assert run(weather.forecast_range(1, 2, "2026-12-02", "2026-12-03"))["provider"] == "met.no"
+    assert run(weather.forecast_range(1, 2, "2026-12-02", "2026-12-03", "Pacific/Apia"))["provider"] == "met.no"
+    assert seen["tz"] == "Pacific/Apia", "the destination's own zone reaches the backup"
     monkeypatch.setattr(metno, "fetch_range", om)
     with pytest.raises(Down):
         run(weather.forecast_range(1, 2, "2026-12-02", "2026-12-03"))
@@ -356,7 +360,10 @@ def test_packing_survives_open_meteo_being_down(monkeypatch):
     async def om(*a):
         raise Down()
 
-    async def met(lat, lon, start, end):
+    seen = {}
+
+    async def met(lat, lon, start, end, tz=None):
+        seen["tz"] = tz
         d0 = dt.date.fromisoformat(start)
         n = (dt.date.fromisoformat(end) - d0).days + 1
         days = [{"date": (d0 + dt.timedelta(days=i)).isoformat(), "lo": 9, "hi": 14, "desc": "Cloudy", "rain": 0,
@@ -372,8 +379,9 @@ def test_packing_survives_open_meteo_being_down(monkeypatch):
     today = dt.date.today()
     r = TestClient(srv.app).post("/packing", json={
         "lat": 35.68, "lon": 139.77, "start": (today + dt.timedelta(days=2)).isoformat(),
-        "end": (today + dt.timedelta(days=4)).isoformat(), "closet": [TEE, CHINOS]})
+        "end": (today + dt.timedelta(days=4)).isoformat(), "closet": [TEE, CHINOS], "tz": "Asia/Tokyo"})
     assert r.status_code == 200 and r.json()["trip"]["nDays"] == 3
+    assert seen["tz"] == "Asia/Tokyo"
 
 
 def test_a_hanging_primary_leaves_the_backup_its_turn(monkeypatch):
@@ -388,7 +396,7 @@ def test_a_hanging_primary_leaves_the_backup_its_turn(monkeypatch):
     async def met_day(lat, lon, d, tz):
         return day(provider="met.no")
 
-    async def met_range(lat, lon, s, e):
+    async def met_range(lat, lon, s, e, tz=None):
         return {"mode": "forecast", "days": [], "summary": {}, "provider": "met.no"}
     monkeypatch.setattr(weather, "PRIMARY_S", 0.05)
     monkeypatch.setattr(weather, "fetch_weather", hang)
@@ -425,3 +433,22 @@ def test_the_backup_endpoint_is_configurable(monkeypatch):
         monkeypatch.delenv("OA_METNO_URL")
         importlib.reload(metno)
     assert metno.URL == "https://api.met.no/weatherapi/locationforecast/2.0/complete"
+
+
+def test_rain_without_a_probability_says_so(fake_met):
+    fake_met["ts"] = series(symbol=lambda t: "heavyrain")
+    d = run(metno.fetch_day(0, 0, 1, "Asia/Tokyo"))
+    assert d["rain"] == 0 and d["rainKnown"] is False and d["isRain"] is True
+    r = run(metno.fetch_range(0, 139.69, _local(1), _local(2)))
+    assert all(x["rainKnown"] is False for x in r["days"])
+    fake_met["ts"] = series(pop=40)
+    assert run(metno.fetch_day(0, 0, 1, "Asia/Tokyo"))["rainKnown"] is True
+    assert all(x["rainKnown"] for x in run(metno.fetch_range(0, 139.69, _local(1), _local(2)))["days"])
+
+
+def test_a_dateline_destination_reads_its_own_day():
+    """Apia's longitude says UTC-11; Pacific/Apia is UTC+13 — a whole day apart, which
+    is why the phone sends the geocoder's zone (pre-push gate)."""
+    assert metno.zone(None, -171.8)[1] == "UTC-11"
+    z, name = metno.zone("Pacific/Apia", -171.8)
+    assert name == "Pacific/Apia" and dt.datetime(2026, 12, 1, 12, tzinfo=dt.UTC).astimezone(z).day == 2

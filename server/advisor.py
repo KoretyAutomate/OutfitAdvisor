@@ -339,7 +339,9 @@ async def _dress_funnel(day: check.Day, wd: "pk.Wardrobe") -> dict | None:
     # "llm" only when the model's words survived into what is shown — a bare number is
     # not text it wrote, and _finish may strip a line or tip naming something unowned.
     kept = any(t and final["lines"].get(s) == t for s, t in lines.items()) or bool(tip and tip in final["tip"])
-    return {**final, "byModel": chose and kept}
+    # "declined": the model answered and turned every outfit down — it was reachable,
+    # so the badge must not say "AI unavailable" (user, 2026-12-02).
+    return {**final, "byModel": chose and kept, "declined": bool(said) and not chose}
 
 
 def _with_notes(final: dict, notes: list[str]) -> dict:

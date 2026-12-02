@@ -132,7 +132,7 @@ async def advice(req: AdviceRequest, x_oa_client: str = Header(default="?")):
     wc = engine.apply_temp_offset(w, req.tempOffset)
     outfit = engine.recommend(wc, req.gender, req.style)
 
-    closet_used, by_model = False, False
+    closet_used, by_model, declined = False, False, False
     picks = None
     text = None
     # Slots the wardrobe could not fill. Returned to the phone, which keeps a
@@ -145,7 +145,7 @@ async def advice(req: AdviceRequest, x_oa_client: str = Header(default="?")):
         result = await advisor.dress(wc, items, prefs, req.recent)
         if result is not None:
             text = result["text"]
-            closet_used, by_model = True, result.get("byModel", True)
+            closet_used, by_model, declined = True, result.get("byModel", True), result.get("declined")
             # ONE advisor answers (2026-10-11): the notification's structured outfit
             # is the advisor's own — the garment's name, or the advisor's line for
             # an empty slot — never the catalogue engine's guess beside it.
@@ -210,8 +210,8 @@ async def advice(req: AdviceRequest, x_oa_client: str = Header(default="?")):
     # 0.44s`, with vLLM down). README documents `source` as the vLLM-reachable
     # indicator; it is wrong exactly when it matters unless it follows the text.
     if text:
-        # "funnel": the closet outfit came from code alone, the model unreachable (2026-10-20).
-        source = ("llm" if by_model else "funnel") if closet_used else "none"
+        # "funnel": code alone, the model unreachable; "closest": it answered, declined all.
+        source = ("llm" if by_model else "closest" if declined else "funnel") if closet_used else "none"
     else:
         text = await llm.outfit_text(wc, req.gender, req.style, req.occasion, req.skipped)
         source = "llm"

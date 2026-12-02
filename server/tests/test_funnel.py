@@ -236,6 +236,26 @@ def test_source_says_funnel_when_no_model_wrote_it(monkeypatch):
     assert body["picks"]["footwear"] == LOAFERS["id"]
 
 
+
+def test_source_says_closest_when_the_model_answered_but_declined(monkeypatch):
+    """User, 2026-12-02: the badge said "AI unavailable" while the model had answered —
+    it turned every outfit down three times. Reachable is not unavailable."""
+    from fastapi.testclient import TestClient
+
+    import app as srv
+
+    async def wet(lat, lon, day_):
+        return weather(6, 19, rain=80, isRain=True)
+    monkeypatch.setattr(srv.weather, "fetch_weather", wet)
+    monkeypatch.setenv("OUTFIT_ENGINE", "funnel")
+    no = fake_model.choice(0, reason="nothing quite works together")
+    fake_model.install(monkeypatch, [], choices=[no, no, no, no])
+    r = TestClient(srv.app).post("/advice", json={"lat": 40.3, "lon": -74.6, "closet": OFFICE, "occasion": "office"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["source"] == "closest" and body["closetUsed"] is True
+    assert "looked right to the stylist" in body["outfit_text"]
+
 # ── each guard on its own (each one mutation-checked) ─────────────────────────────
 
 def strict(t, *items, hi=None, p=None, **w):

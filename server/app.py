@@ -145,7 +145,7 @@ async def advice(req: AdviceRequest, x_oa_client: str = Header(default="?")):
         result = await advisor.dress(wc, items, prefs, req.recent)
         if result is not None:
             text = result["text"]
-            closet_used, by_model, declined = True, result.get("byModel", True), result.get("declined")
+            closet_used, by_model, declined = True, result.get("byModel", True), bool(result.get("declined"))
             # ONE advisor answers (2026-10-11): the notification's structured outfit
             # is the advisor's own — the garment's name, or the advisor's line for
             # an empty slot — never the catalogue engine's guess beside it.

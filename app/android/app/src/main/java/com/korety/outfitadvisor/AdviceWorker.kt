@@ -114,6 +114,7 @@ class AdviceWorker(context: Context, params: WorkerParameters) : Worker(context,
         val attribution = when (advice.source) {
             "llm" -> "AI · 122B"
             "funnel" -> "your closet · AI unavailable"
+            "closest" -> "AI · closest match"   // answered, declined every option (2026-12-02)
             else -> "AI · ${advice.source}"
         }
         val header = buildString {

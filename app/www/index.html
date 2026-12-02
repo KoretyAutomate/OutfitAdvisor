@@ -1970,7 +1970,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.64";
+const WEB_BUILD="1.65";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -4388,6 +4388,8 @@ function renderOutfit(o,text,source,res){
   // Your closet, chosen by the server's rules alone — the model was unreachable, so
   // it is not an AI answer (2026-10-20, the funnel). Before the closet branch.
   else if(source==="funnel"){ b.textContent="your closet — AI unavailable"; b.className="chip off"; }
+  // The model answered but turned every option down: reachable, so not "unavailable" (2026-12-02).
+  else if(source==="closest"){ b.textContent="AI · closest match"; b.className="chip off"; }
   else if(res&&res.closetUsed){ b.textContent="AI · your closet"; b.className="chip src"; }
   // The server's own fallbacks. "rule-engine" is its catalogue when the model is
   // down; "none" is the closet-only refusal, which no model wrote either. Both

@@ -83,6 +83,12 @@ const OUTFIT = {inner:"", base:"navy tee", mid:"", outer:"", bottoms:"chinos",
   check("a closet answer is still credited", b.text === "AI · your closet" && b.src, b);
   b = badge("funnel", {closetUsed:true, closetSent:true});
   check("a closet outfit chosen without the model is not AI", b.text === "your closet — AI unavailable" && b.off, b);
+  // 2026-12-02: the model answered and declined every option — it was not unavailable.
+  b = badge("closest", {closetUsed:true, closetSent:true});
+  check("a declined-every-option answer is not 'AI unavailable'", b.text === "AI · closest match" && !/unavailable/.test(b.text), b);
+  const kt = require("fs").readFileSync(require("path").join(__dirname, "..", "android", "app", "src", "main", "java",
+    "com", "korety", "outfitadvisor", "AdviceWorker.kt"), "utf8");
+  check("the morning push says it too", kt.includes(`"closest" -> "AI · closest match"`));
 
   console.log("\n--- 4. a packing answer of the wrong shape ------------------------");
   w.fetch = async () => ({ok:true, status:200, json: async () => ({})});

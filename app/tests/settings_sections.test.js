@@ -64,7 +64,8 @@ const tick = () => new Promise(r => setTimeout(r, 20));
   check("…and follows a change that saves slowly", friOn && /Fri/.test(ps), {friOn, ps});
   $("pushEnabled").checked = false; $("pushEnabled").dispatchEvent(new w.Event("change", {bubbles: true})); await tick();
   check("push off says off", $("sumPush").textContent === "off", $("sumPush").textContent);
-  $("pushEnabled").checked = true;
+  // As launch fills them from the saved schedule, which is what was armed.
+  $("pushEnabled").checked = true; $("pushTime").value = "04:00";
   // The phone's own answers, through the real refresh functions.
   const alarm = (st, ready) => ev(`Plugins.OutfitAlarm={status:async()=>(${JSON.stringify(st)}),
       pushReadiness:async()=>(${JSON.stringify(ready)})}`);
@@ -82,6 +83,15 @@ const tick = () => new Promise(r => setTimeout(r, 20));
   alarm({armed: true, hour: 4, minute: 0}, {...ALL, fullScreenIntent: false});
   await ev("refreshReadiness()"); await tick();
   check("an optional one is not", $("sumPush").textContent === "every day at 04:00", $("sumPush").textContent);
+  $("pushEnabled").checked = false; $("pushEnabled").dispatchEvent(new w.Event("change", {bubbles: true})); await tick();
+  check("unticked but not saved: the armed alarm still shows, flagged",
+    /every day at 04:00 · switched off, not saved/.test($("sumPush").textContent) && $("sumPush").classList.contains("warn"),
+    $("sumPush").textContent);
+  $("pushEnabled").checked = true; $("pushTime").value = "05:30";
+  $("pushTime").dispatchEvent(new w.Event("input", {bubbles: true})); await tick();
+  check("a new time not yet saved is flagged", /every day at 04:00 · 05:30 not saved/.test($("sumPush").textContent),
+    $("sumPush").textContent);
+  $("pushTime").value = "04:00"; $("pushTime").dispatchEvent(new w.Event("input", {bubbles: true})); await tick();
   alarm({armed: false}, ALL);
   await ev("refreshSchedStatus()"); await tick();
   check("switched on but not armed on the phone is a warning, not 'on'",

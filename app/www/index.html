@@ -7681,10 +7681,17 @@ function paintSetSummaries(){
     so&&sh?`${so} / ${sh}`:(so||sh), $("closetDone").checked?"closet complete":""].filter(Boolean).join(" · "));
   // A failing required check, or a push the phone says is not armed, is said here:
   // a broken push must not hide in a closed topic.
-  const st=$("schedStatus"), armed=schedArmed&&/Armed for (\d\d:\d\d)/.exec(st.textContent);
-  const on=$("pushEnabled").checked, warn=on&&(readyBad||schedArmed===false);
-  put("sumPush",!on?"off":readyBad?"needs attention — open to fix":schedArmed===false?"not armed — open and save"
-    :armed?`every day at ${armed[1]}`:`on · ${$("pushTime").value}`, warn);
+  // What the PHONE has armed leads; the toggle and time are only edits until saved
+  // (pre-push gate, 2026-12-02: unticked but unsaved, the alarm still fires).
+  const m=schedArmed&&/Armed for (\d\d:\d\d)/.exec($("schedStatus").textContent), hm=m&&m[1];
+  const on=$("pushEnabled").checked, t=$("pushTime").value;
+  const [txt,warn]=
+    readyBad&&(on||hm)?["needs attention — open to fix",true]
+    :hm?(!on?[`every day at ${hm} · switched off, not saved yet`,true]
+        :t&&t!==hm?[`every day at ${hm} · ${t} not saved yet`,true]:[`every day at ${hm}`,false])
+    :schedArmed===false?(on?["not armed — open and save",true]:["off",false])
+    :on?[`on · ${t}`,false]:["off",false];
+  put("sumPush",txt,warn);
   const vl=$("verLine").textContent.split(" · ").slice(0,2).join(" · ");
   put("sumVer",vl,/available/.test(vl));
   const dry=$("dryHours"), loads=(laundry.loads||[]).map(l=>l.name).filter(Boolean);

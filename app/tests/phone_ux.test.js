@@ -83,7 +83,8 @@ const OUTFIT = {inner:"", base:"navy tee", mid:"", outer:"light jacket",
     const d = w.document, ev = c => w.eval(c);
     await ev("appReady");
     const set = d.getElementById("setWrap");
-    const head = set.querySelector("h3:nth-of-type(2)");
+    // Topics are collapsible since 2026-12-02; Profile is still the first one.
+    const head = set.querySelector(".setSec h3");
     check("the Settings sheet opens on a Profile section", head && head.id === "profileHead",
       head && head.textContent);
     for (const id of ["genderSeg", "styleSeg", "closetDone"]) {

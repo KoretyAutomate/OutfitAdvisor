@@ -6454,13 +6454,16 @@ async function saveSchedule(){
 
 /* "Next push" line — asks the NATIVE side what is actually armed, so the UI
    shows ground truth instead of the last thing the web layer saved. */
+/* What the native side last said, for the closed Settings line: null = unknown. */
+let schedArmed=null, readyBad=false;
 async function refreshSchedStatus(){
   const el=$("schedStatus");
-  if(!(Plugins.OutfitAlarm && Plugins.OutfitAlarm.status)){ el.style.display="none"; return; }
+  if(!(Plugins.OutfitAlarm && Plugins.OutfitAlarm.status)){ el.style.display="none"; schedArmed=null; return; }
   try{
     const s=await Plugins.OutfitAlarm.status();
     el.style.display="block";
-    if(!s.armed){ el.textContent="⏸ No morning push armed."; return; }
+    schedArmed=!!s.armed;
+    if(!s.armed){ el.textContent="⏸ No morning push armed."; paintSetSummaries(); return; }
     const hm=`${String(s.hour).padStart(2,"0")}:${String(s.minute).padStart(2,"0")}`;
     let when="";
     if(s.nextFireMillis){
@@ -6476,7 +6479,8 @@ async function refreshSchedStatus(){
       if(!b.granted) bg=' · location not "Allow all the time"';
     }}catch(e){}
     el.textContent=`⏰ Armed for ${hm} daily${when}${s.exact===false?" · inexact (may drift)":""}${bg}`;
-  }catch(e){ el.style.display="none"; }
+  }catch(e){ el.style.display="none"; schedArmed=null; }
+  paintSetSummaries();
 }
 /* Push readiness — the prerequisites that decide whether the morning push can
    deliver with the phone asleep. Reported honestly rather than assumed: the app
@@ -6499,9 +6503,11 @@ const READY_ROWS=[
 ];
 async function refreshReadiness(){
   const box=$("readyBox"), list=$("readyList");
-  if(!(Plugins.OutfitAlarm && Plugins.OutfitAlarm.pushReadiness)){ box.style.display="none"; return; }
-  let r; try{ r=await Plugins.OutfitAlarm.pushReadiness(); }catch(e){ box.style.display="none"; return; }
+  if(!(Plugins.OutfitAlarm && Plugins.OutfitAlarm.pushReadiness)){ box.style.display="none"; readyBad=false; return; }
+  let r; try{ r=await Plugins.OutfitAlarm.pushReadiness(); }catch(e){ box.style.display="none"; readyBad=false; return; }
   box.style.display="block";
+  // Every required row, whether or not it has a Fix button (pre-push gate, 2026-12-02).
+  readyBad=READY_ROWS.some(row=>!row.optional&&!r[row.k]);
   list.innerHTML=READY_ROWS.map((row,i)=>{
     const ok=!!r[row.k];
     const icon=ok?'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"></path></svg>':(row.optional?'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"></path></svg>':'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"></path></svg>');
@@ -7668,17 +7674,17 @@ document.querySelectorAll("#setWrap .setSec").forEach(d=>d.addEventListener("tog
    something the open topic does not. Repainted on any change in the sheet and when
    the live device checks (schedule, readiness, version) come back. */
 function paintSetSummaries(){
-  const on=id=>[...document.querySelectorAll(`#${id} button.on`)].map(b=>b.textContent.trim());
+  const sel=id=>[...document.querySelectorAll(`#${id} button.on`)].map(b=>b.textContent.trim());
   const put=(id,txt,warn)=>{ const el=$(id); if(el.textContent!==txt) el.textContent=txt; el.classList.toggle("warn",!!warn); };
-  const days=on("officeDaysSeg"), so=on("styleOfficeSeg")[0], sh=on("styleSeg")[0];
-  put("sumProfile",[on("genderSeg")[0], days.length?`office ${days.join(", ")}`:"no office days",
+  const days=sel("officeDaysSeg"), so=sel("styleOfficeSeg")[0], sh=sel("styleSeg")[0];
+  put("sumProfile",[sel("genderSeg")[0], days.length?`office ${days.join(", ")}`:"no office days",
     so&&sh?`${so} / ${sh}`:(so||sh), $("closetDone").checked?"closet complete":""].filter(Boolean).join(" · "));
-  // A required check failing is said here: a broken push must not hide in a closed topic.
-  const bad=[...$("readyList").querySelectorAll("li button[data-fix]")].some(b=>
-    !READY_ROWS[+b.dataset.fix].optional);
-  const st=$("schedStatus"), armed=st.style.display!=="none"&&/Armed for (\d\d:\d\d)/.exec(st.textContent);
-  put("sumPush",!$("pushEnabled").checked?"off":bad?"needs attention — open to fix"
-    :armed?`every day at ${armed[1]}`:`on · ${$("pushTime").value}`, bad&&$("pushEnabled").checked);
+  // A failing required check, or a push the phone says is not armed, is said here:
+  // a broken push must not hide in a closed topic.
+  const st=$("schedStatus"), armed=schedArmed&&/Armed for (\d\d:\d\d)/.exec(st.textContent);
+  const on=$("pushEnabled").checked, warn=on&&(readyBad||schedArmed===false);
+  put("sumPush",!on?"off":readyBad?"needs attention — open to fix":schedArmed===false?"not armed — open and save"
+    :armed?`every day at ${armed[1]}`:`on · ${$("pushTime").value}`, warn);
   const vl=$("verLine").textContent.split(" · ").slice(0,2).join(" · ");
   put("sumVer",vl,/available/.test(vl));
   const dry=$("dryHours"), loads=(laundry.loads||[]).map(l=>l.name).filter(Boolean);
@@ -7687,6 +7693,10 @@ function paintSetSummaries(){
   put("sumAdv",(state.baseUrl||"").replace(/^https?:\/\//,"").replace(/\/+$/,""));
 }
 ["click","change","input"].forEach(t=>$("setWrap").addEventListener(t,()=>setTimeout(paintSetSummaries,0)));
+// A seg's "on" class changes only once its save has finished and it is repainted, so
+// the summary follows the repaint itself (pre-push gate, 2026-12-02).
+new MutationObserver(paintSetSummaries).observe($("profileBox"),{attributes:true,attributeFilter:["class"],subtree:true});
+new MutationObserver(paintSetSummaries).observe($("loadList"),{childList:true});
 new MutationObserver(paintSetSummaries).observe($("readyList"),{childList:true});
 for(const id of ["schedStatus","verLine"])
   new MutationObserver(paintSetSummaries).observe($(id),{childList:true,characterData:true,subtree:true,attributes:true});

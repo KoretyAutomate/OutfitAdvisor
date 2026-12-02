@@ -7,7 +7,8 @@
  *   - every topic is its own collapsible section, closed when the sheet opens;
  *   - opening one closes the others;
  *   - each closed topic says in one line what it is set to, and follows a change;
- *   - a required push check that fails is said on the closed Morning push line;
+ *   - a required push check that fails, or a push the phone says is not armed, is said
+ *     on the closed Morning push line;
  *   - every control that was in the sheet is still there, once.
  *
  * Loads the REAL app/www/index.html in jsdom. Run: npm test
@@ -51,24 +52,40 @@ const tick = () => new Promise(r => setTimeout(r, 20));
   check("opening Laundry closes Profile", laundry.open && !prof.open);
 
   console.log("\n--- 3. each closed line says what it is set to --------------------");
-  ev(`document.querySelector('#officeDaysSeg [data-d="5"]').click()`); await tick(); await tick();
+  // Saves as slow as the phone's native Preferences: the line must follow the repaint
+  // that comes after the save, not guess at it (pre-push gate, 2026-12-02).
+  ev(`Plugins.Preferences={set:async({key,value})=>{await new Promise(r=>setTimeout(r,60));localStorage.setItem(key,value)},
+       get:async({key})=>({value:localStorage.getItem(key)})}`);
+  ev(`document.querySelector('#officeDaysSeg [data-d="5"]').click()`);
+  await new Promise(r => setTimeout(r, 2000));
   const ps = $("sumProfile").textContent;
   check("Profile names the gender and office days", /Man|Woman|Neutral/.test(ps) && /office/.test(ps), ps);
   const friOn = d.querySelector('#officeDaysSeg [data-d="5"]').classList.contains("on");
-  check("…and follows a change", friOn === /Fri/.test($("sumProfile").textContent), $("sumProfile").textContent);
+  check("…and follows a change that saves slowly", friOn && /Fri/.test(ps), {friOn, ps});
   $("pushEnabled").checked = false; $("pushEnabled").dispatchEvent(new w.Event("change", {bubbles: true})); await tick();
   check("push off says off", $("sumPush").textContent === "off", $("sumPush").textContent);
   $("pushEnabled").checked = true;
-  $("schedStatus").style.display = "block"; $("schedStatus").textContent = "⏰ Armed for 04:00 daily — next: Thu 04:00 (in 20 h)";
-  await tick();
-  check("armed push names its time", $("sumPush").textContent === "every day at 04:00", $("sumPush").textContent);
-  const req = ev(`READY_ROWS.findIndex(r=>!r.optional)`);
-  $("readyList").innerHTML = `<li><button data-fix="${req}">Fix</button></li>`; await tick();
-  check("a failing required check is said on the closed line",
-    /needs attention/.test($("sumPush").textContent) && $("sumPush").classList.contains("warn"), $("sumPush").textContent);
-  const opt = ev(`READY_ROWS.findIndex(r=>r.optional)`);
-  $("readyList").innerHTML = `<li><button data-fix="${opt}">Fix</button></li>`; await tick();
-  check("an optional one is not", !/needs attention/.test($("sumPush").textContent), $("sumPush").textContent);
+  // The phone's own answers, through the real refresh functions.
+  const alarm = (st, ready) => ev(`Plugins.OutfitAlarm={status:async()=>(${JSON.stringify(st)}),
+      pushReadiness:async()=>(${JSON.stringify(ready)})}`);
+  const ALL = {notifications: true, exactAlarm: true, bgLocation: true, batteryUnrestricted: true, fullScreenIntent: true};
+  alarm({armed: true, hour: 4, minute: 0}, ALL);
+  await ev("refreshSchedStatus()"); await ev("refreshReadiness()"); await tick();
+  check("armed push names its time", $("sumPush").textContent === "every day at 04:00" &&
+    !$("sumPush").classList.contains("warn"), $("sumPush").textContent);
+  for (const k of ["notifications", "exactAlarm", "batteryUnrestricted"]) {
+    alarm({armed: true, hour: 4, minute: 0}, {...ALL, [k]: false});
+    await ev("refreshReadiness()"); await tick();
+    check(`${k} blocked is said on the closed line (Fix button or not)`,
+      /needs attention/.test($("sumPush").textContent) && $("sumPush").classList.contains("warn"), $("sumPush").textContent);
+  }
+  alarm({armed: true, hour: 4, minute: 0}, {...ALL, fullScreenIntent: false});
+  await ev("refreshReadiness()"); await tick();
+  check("an optional one is not", $("sumPush").textContent === "every day at 04:00", $("sumPush").textContent);
+  alarm({armed: false}, ALL);
+  await ev("refreshSchedStatus()"); await tick();
+  check("switched on but not armed on the phone is a warning, not 'on'",
+    /not armed/.test($("sumPush").textContent) && $("sumPush").classList.contains("warn"), $("sumPush").textContent);
   $("verLine").textContent = "v1.66 (ui 1.66) · up to date · updates install by themselves"; await tick();
   check("App version line is the short form", $("sumVer").textContent === "v1.66 (ui 1.66) · up to date", $("sumVer").textContent);
   $("dryHours").value = "24";

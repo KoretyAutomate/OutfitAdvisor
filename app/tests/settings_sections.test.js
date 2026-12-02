@@ -92,6 +92,12 @@ const tick = () => new Promise(r => setTimeout(r, 20));
   check("a new time not yet saved is flagged", /every day at 04:00 · 05:30 not saved/.test($("sumPush").textContent),
     $("sumPush").textContent);
   $("pushTime").value = "04:00"; $("pushTime").dispatchEvent(new w.Event("input", {bubbles: true})); await tick();
+  // Saving it off: the phone disarms, and the line re-reads that rather than keeping "04:00".
+  ev(`saveSchedule = async () => { Plugins.OutfitAlarm.status = async () => ({armed:false}); }`);
+  $("pushEnabled").checked = false; $("saveSchedule").click(); await tick(); await tick();
+  check("saved off reads 'off' once the phone has disarmed", $("sumPush").textContent === "off" &&
+    !$("sumPush").classList.contains("warn"), $("sumPush").textContent);
+  $("pushEnabled").checked = true;
   alarm({armed: false}, ALL);
   await ev("refreshSchedStatus()"); await tick();
   check("switched on but not armed on the phone is a warning, not 'on'",

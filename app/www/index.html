@@ -6783,7 +6783,9 @@ $("city").addEventListener("keydown",e=>{if(e.key==="Enter")run();});
 $("geoBtn").onclick=async()=>{ toast("Locating…");
   try{ const p=await getPosition(); state.lat=p.lat; state.lon=p.lon; state.city=""; state.useGps=true; state.place="My location"; $("city").value=""; await persist(); run(); }
   catch(e){ toast("Couldn't get location — type a city"); } };
-$("saveSchedule").onclick=async()=>{ await saveSchedule(); refreshReadiness(); };
+// Re-read what the phone armed after every save, off as well as on: the Settings line
+// follows it (pre-push gate, 2026-12-02).
+$("saveSchedule").onclick=async()=>{ await saveSchedule(); refreshSchedStatus(); refreshReadiness(); };
 $("saveUrl").onclick=async()=>{ const v=$("baseUrl").value.trim(); if(v){ state.baseUrl=v; await persist(); toast("Server saved"); } };
 $("dShare").onclick=shareIt; $("dNotify").onclick=previewPush;
 

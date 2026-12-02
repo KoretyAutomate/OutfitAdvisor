@@ -119,7 +119,7 @@ async def advice(req: AdviceRequest, x_oa_client: str = Header(default="?")):
     t0 = time.monotonic()
     # NB: req.lat / req.lon are used here but intentionally NEVER logged.
     try:
-        w = weather.with_plan(await weather.fetch_weather(req.lat, req.lon, req.day), req.outUntil)
+        w = weather.with_plan(await weather.forecast(req.lat, req.lon, req.day, req.tz), req.outUntil)
     except Exception as e:
         # PRIVACY: an httpx error message embeds the full Open-Meteo URL — lat/lon
         # included. Letting it propagate would put coordinates in the 500 traceback.
@@ -230,11 +230,11 @@ async def advice(req: AdviceRequest, x_oa_client: str = Header(default="?")):
         # surviving garments, and was read that way — including by a reader
         # diagnosing this very endpoint on 2026-08-30, who took `closet=1/15` for
         # "one item of fifteen made it through".
-        "advice ok src=%s day=%s tz=%s lo=%s hi=%s off=%s source=%s closetUsed=%s "
+        "advice ok src=%s day=%s tz=%s wx=%s lo=%s hi=%s off=%s source=%s closetUsed=%s "
         "items=%s skipped=%s %.2fs",
         _clean(x_oa_client, 24) or "?",
         req.day,
-        w.get("timezone"),
+        w.get("timezone"), w.get("provider", "?"),
         w["lo"],
         w["hi"],
         req.tempOffset,
@@ -297,7 +297,7 @@ async def packing(req: PackingRequest):
             # end and say so, rather than letting Open-Meteo 400 the whole request.
             end = min(req.end, horizon)
             truncated = end < req.end
-            wx = await weather.fetch_range(req.lat, req.lon, start.isoformat(), end.isoformat())
+            wx = await weather.forecast_range(req.lat, req.lon, start.isoformat(), end.isoformat(), req.tz)
     except Exception as e:
         # PRIVACY: the httpx error text embeds the Open-Meteo URL — lat/lon and the
         # trip dates included. Log the TYPE only, exactly as /advice does.

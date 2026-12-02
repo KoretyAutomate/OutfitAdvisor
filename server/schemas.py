@@ -16,6 +16,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 import garment
+import metno
 import season
 import taste
 import vocab
@@ -343,12 +344,12 @@ class AdviceRequest(BaseModel):
     # lighter. A bounded float, so it adds no prompt-injection surface. The phone
     # owns the rating history; the server stays stateless and just applies it.
     tempOffset: float = Field(0.0, ge=-6, le=6)
-    # The hour a calendar event keeps the wearer out until, read on the phone
-    # (user, 2026-10-10): the day is dressed for 08:00-19:00 unless an evening event
-    # runs later. An hour, nothing else — the event's title and place stay on the
-    # phone. Out of range is dropped, never a 422: the morning push must not fail
-    # over a calendar.
+    # The hour a calendar event keeps the wearer out until, read on the phone (user,
+    # 2026-10-10): the day is dressed for 08:00-19:00 unless an evening event runs later. An
+    # hour, nothing else — the event's title and place stay on the phone. Out of range is
+    # dropped, never a 422: the morning push must not fail over a calendar.
     outUntil: int | None = None
+    tz: metno.Zone = None  # the phone's IANA zone, for the backup forecast (2026-12-01)
     # What they wore lately, {item id: days ago}, from the phone's wear log
     # (2026-10-11): the advisor avoids repeating yesterday when something else suits.
     recent: dict[str, int] = Field(default_factory=dict, max_length=80)
@@ -534,10 +535,10 @@ class PackingRequest(BaseModel):
         default_factory=lambda: ["casual"], min_length=1, max_length=3
     )
     closet: list[ClosetItem] | None = Field(None, max_length=100)
-    # How far the destination is from home, in km — a DISTANCE, not a place. From
-    # ~300 km the trip starts and ends in a cabin, and day 1 is dressed for that
-    # (2026-09-07). Optional: an older app simply gets no travel day.
+    # How far the destination is from home, in km — a DISTANCE, not a place. From ~300 km the trip starts
+    # and ends in a cabin, and day 1 is dressed for that (2026-09-07). Optional: an older app gets no travel day.
     travelKm: float | None = Field(None, ge=0, le=25000)
+    tz: metno.Zone = None  # the destination's zone, for the backup; no more than its coordinates say
     # The traveller's OWN calendar date. Once the trip is under way the phone is at
     # the destination, and "today" there can be tomorrow here: a Tokyo morning is
     # still yesterday evening on this server (the pre-push reviewer, 2026-09-10).

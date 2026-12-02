@@ -455,3 +455,44 @@ def with_plan(w: dict, out_until: int | None = None) -> dict:
     if not felt_hours:
         return w
     return {**w, "planLo": round(min(felt_hours), 1), "planHi": round(max(felt_hours), 1), "planUntil": until}
+
+
+# The backup (user, 2026-12-01): Open-Meteo first, MET Norway when it fails — it
+# answered every request with 503 "The service is overloaded" that morning. Both
+# failing raises Open-Meteo's error, which the endpoints turn into 503 as before.
+# fetch_weather / fetch_range are looked up at call time, so a test that replaces
+# them still drives these.
+# How long Open-Meteo gets before the backup is asked. It answers in well under a
+# second, and refused fast when overloaded; a HANG would otherwise spend its own 15 s
+# timeout and leave the backup no time inside the app's 30 s (pre-push gate).
+PRIMARY_S = 8
+
+
+async def forecast(lat: float, lon: float, day: int = 0, tz: str | None = None) -> dict:
+    """One day's weather from whichever provider answers. tz: the phone's IANA zone,
+    which only the backup needs (MET Norway speaks UTC)."""
+    try:
+        w = await asyncio.wait_for(fetch_weather(lat, lon, day), PRIMARY_S)
+    except Exception as first:
+        import metno
+        try:
+            return await metno.fetch_day(lat, lon, day, tz)
+        except Exception:
+            raise first from None
+    return {**w, "provider": w.get("provider", "open-meteo")}
+
+
+async def forecast_range(lat: float, lon: float, start: str, end: str, tz: str | None = None) -> dict:
+    """A trip window from whichever provider answers. tz: the DESTINATION's zone, from
+    the phone's geocoder; without it the backup reads local days off the longitude."""
+    # No PRIMARY_S here: packing waits 120 s on the phone, and a trip past MET's ~9.5
+    # days has no backup at all, so Open-Meteo keeps its own 20 s (pre-push gate).
+    try:
+        wx = await fetch_range(lat, lon, start, end)
+    except Exception as first:
+        import metno
+        try:
+            return await metno.fetch_range(lat, lon, start, end, tz)
+        except Exception:
+            raise first from None
+    return {**wx, "provider": wx.get("provider", "open-meteo")}

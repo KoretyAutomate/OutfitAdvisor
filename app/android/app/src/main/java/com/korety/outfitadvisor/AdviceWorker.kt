@@ -78,7 +78,7 @@ class AdviceWorker(context: Context, params: WorkerParameters) : Worker(context,
         val requestedAt = System.currentTimeMillis()
         val advice = when (val r = fetchAdvice(base, fix.first, fix.second, gender, style, occasion, offset)) {
             is Fetch.Ok -> r.advice
-            is Fetch.Transient -> {
+            is Fetch.Transient, is Fetch.WeatherDown -> {
                 if (runAttemptCount < MAX_RETRIES) {
                     // ONE more try, RETRY_DELAY_MS out (see request()). Bounded so it
                     // cannot become the retry storm the fallback below exists to
@@ -94,16 +94,17 @@ class AdviceWorker(context: Context, params: WorkerParameters) : Worker(context,
                     nm.cancel(AlarmReceiver.WAKE_NOTIF_ID)
                     return Result.retry()
                 }
-                // The overwhelmingly common cause is the phone being unable to reach
-                // the DGX while asleep — Doze deferring network, or Tailscale down.
-                // Name it.
-                postFallback(UNREACHABLE_MSG)
+                // No answer: the overwhelmingly common cause is the phone being unable
+                // to reach the DGX while asleep — Doze deferring network, or Tailscale
+                // down. Name it. An answer of "weather unavailable" is NOT that, and
+                // saying so sent the user to Tailscale for nothing (2026-12-01).
+                postFallback(if (r is Fetch.WeatherDown) WEATHER_DOWN_MSG else UNREACHABLE_MSG)
                 return Result.success()
             }
             is Fetch.Failed -> {
                 // The server answered and the answer was unusable. A second try
                 // would get the same answer, so none is made.
-                postFallback(UNREACHABLE_MSG)
+                postFallback(r.msg)
                 return Result.success()
             }
         }
@@ -176,13 +177,16 @@ class AdviceWorker(context: Context, params: WorkerParameters) : Worker(context,
         val raw: JSONObject?
     )
 
-    /** Outcome of the /advice call. Only Transient is worth a second attempt. */
+    /** Outcome of the /advice call. Transient and WeatherDown are worth a second attempt. */
     private sealed class Fetch {
         class Ok(val advice: Advice) : Fetch()
         /** No answer at all: could not connect, name lookup failed, or the socket timed out. */
         object Transient : Fetch()
-        /** An answer that was no good: non-200, or a body that did not parse. */
-        object Failed : Fetch()
+        /** The server answered 503 "weather unavailable": both forecasts were down
+         *  (2026-12-01). An overload can clear in the two minutes before the retry. */
+        object WeatherDown : Fetch()
+        /** An answer that was no good, or a request that could not be made; `msg` says which. */
+        class Failed(val msg: String) : Fetch()
     }
 
     /**
@@ -257,6 +261,8 @@ class AdviceWorker(context: Context, params: WorkerParameters) : Worker(context,
                 .put("gender", gender).put("style", style).put("day", 0)
                 .also { b -> if (occasion.isNotEmpty()) b.put("occasion", occasion) }
                 .put("tempOffset", tempOffset.coerceIn(-6.0, 6.0))
+                // The phone's zone, for the server's backup forecast, which speaks UTC.
+                .put("tz", java.util.TimeZone.getDefault().id)
                 .also { b -> EveningOut.until(applicationContext)?.let { b.put("outUntil", it) } }
                 .also { attachWardrobe(it) }
                 .also { b -> recentSkips().takeIf { it.length() > 0 }?.let { b.put("skipped", it) } }
@@ -279,7 +285,13 @@ class AdviceWorker(context: Context, params: WorkerParameters) : Worker(context,
                 setRequestProperty("X-OA-Client", "push/" + appVersion())
             }
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode != 200) return Fetch.Failed
+            val code = conn.responseCode
+            if (code != 200) {
+                // Read what the server said: a 503 naming the weather is the forecast
+                // providers, not the DGX and not the network (2026-12-01).
+                val said = try { conn.errorStream?.bufferedReader()?.use { it.readText() } } catch (e: Exception) { null }
+                return failureOf(code, said)
+            }
             val o = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
             val w = o.optJSONObject("weather")
             Fetch.Ok(Advice(
@@ -291,18 +303,23 @@ class AdviceWorker(context: Context, params: WorkerParameters) : Worker(context,
                 raw = o
             ))
         } catch (e: MalformedURLException) {
-            // A bad base URL is an IOException by type but not transient by nature.
-            Fetch.Failed
+            // A bad base URL is an IOException by type but not transient by nature,
+            // and the server was never asked: the request could not reach it.
+            Fetch.Failed(UNREACHABLE_MSG)
         } catch (e: IOException) {
             // Connect refused, unknown host, socket timeout: the request never got
             // an answer. This is the only outcome a second attempt can change.
             Fetch.Transient
         } catch (e: Exception) {
-            Fetch.Failed
+            // It answered 200 with a body that did not parse.
+            Fetch.Failed(SERVER_ERROR_MSG)
         } finally {
             conn?.disconnect()
         }
     }
+
+    private fun failureOf(code: Int, body: String?): Fetch =
+        if (isWeatherDown(code, body)) Fetch.WeatherDown else Fetch.Failed(SERVER_ERROR_MSG)
 
     /**
      * Append this morning's unfilled slots to a queue the app drains on next open.
@@ -621,6 +638,15 @@ class AdviceWorker(context: Context, params: WorkerParameters) : Worker(context,
         const val WORK_NAME = "daily-advice"
         const val UNREACHABLE_MSG =
             "Couldn't reach the advisor. Check Tailscale is connected, and Battery unrestricted in the app."
+        const val WEATHER_DOWN_MSG = "The weather service is down this morning — tap to try again."
+        const val SERVER_ERROR_MSG = "The advisor hit a problem this morning — tap to try again."
+
+        /** The server's 503 for "no forecast from either provider" (app.py /advice). */
+        fun isWeatherDown(code: Int, body: String?): Boolean {
+            if (code != 503 || body == null) return false
+            val detail = try { JSONObject(body).optString("detail", "") } catch (e: Exception) { "" }
+            return detail.contains("weather", ignoreCase = true)
+        }
         /** Attempts after the first. One: a bound, not a policy. */
         const val MAX_RETRIES = 1
         /** Wait before that one retry. Long enough for Tailscale to come back. */

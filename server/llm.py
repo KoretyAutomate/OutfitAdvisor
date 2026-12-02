@@ -151,7 +151,7 @@ def _weather_flags(w: dict) -> list[str]:
     if w["rain"] >= 50 or w["isRain"]:
         # They carry an umbrella (user, 2026-10-11: "Rain gear doesn't matter, it can
         # go with an umbrella"). Rain never chooses a garment.
-        flags.append(f"Rain likely ({w['rain']}%) — they carry an umbrella; dress for the "
+        flags.append(f"Rain likely ({engine.rain_pct(w)}) — they carry an umbrella; dress for the "
                      "temperature and never choose a garment because of the rain.")
     if w["isSnow"]:
         flags.append("Snow — insulated waterproof boots.")
@@ -169,7 +169,7 @@ def build_prompt(w: dict, gender: str, style: str, occasion: str | None = None,
 
     return (
         f"Today: {w['lo']}C-{w['hi']}C (feels {w['feelsLo']}-{w['feelsHi']}C), "
-        f"{w['desc'].lower()}, rain {w['rain']}%, wind {w['wind']} m/s. "
+        f"{w['desc'].lower()}, rain {engine.rain_pct(w)}, wind {w['wind']} m/s. "
         f"Morning {w['morning']}C, midday {w['midday']}C, evening {w['evening']}C.{flag_line} "
         f"Outfit for a {gender}, {style} style. {occ}"
         f"{skipped_block(skipped)}"

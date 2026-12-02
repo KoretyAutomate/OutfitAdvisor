@@ -8,6 +8,7 @@ app.py.
 """
 from dataclasses import dataclass
 
+import engine
 import llm
 import rules
 import scale
@@ -59,7 +60,7 @@ def _pack_prompt(
         for i in closet
     ]
     day_lines = [
-        f"{d['date']}: {d['lo']}C-{d['hi']}C, {d['desc'].lower()}, rain {d['rain']}%, wind {d['wind']} m/s"
+        f"{d['date']}: {d['lo']}C-{d['hi']}C, {d['desc'].lower()}, rain {engine.rain_pct(d)}, wind {d['wind']} m/s"
         for d in days
     ]
     n = summary["nDays"]

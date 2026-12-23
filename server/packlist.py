@@ -141,6 +141,15 @@ def _pack_prompt(
     )
 
 
+def _real_ids(plan: object, alias: dict) -> object:
+    """The model's plan, its short ids put back to the phone's. Anything that is not
+    a known alias is left as it was, for validate_plan to refuse as it always has."""
+    if not isinstance(plan, list):
+        return plan
+    return [{k: alias.get(v, v) if isinstance(v, str) else v for k, v in day.items()}
+            if isinstance(day, dict) else day for day in plan]
+
+
 async def packing_list(days: list[dict], summary: dict, trip: Trip, closet: list[dict]) -> dict | None:
     """Trip packing list constrained to the user's items.
 
@@ -149,6 +158,14 @@ async def packing_list(days: list[dict], summary: dict, trip: Trip, closet: list
     (caller falls back to generic advice with closetUsed=false, per amendment 9).
     One retry on invalid/malformed output, mirroring closet_outfit().
     """
+    # The model sees SHORT ids, never the phone's. A real id is "itm-" + a UUID:
+    # ~25 tokens of random hex the model must copy for every pack entry and every
+    # slot of every planned morning. A 51-item closet ran out of max_tokens on BOTH
+    # attempts, and the trip came back generic with the whole wardrobe unticked
+    # (user, 2026-12-23: "This must be a joke"). "p7" is one or two tokens, and it
+    # is mapped back here, so nothing outside this function ever sees an alias.
+    alias = {f"p{n}": i["id"] for n, i in enumerate(closet, 1)}
+    shown = [{**i, "id": a} for a, i in zip(alias, closet)]
     by_id = {i["id"]: i for i in closet}
     error_note = ""
     for _ in range(2):
@@ -157,7 +174,7 @@ async def packing_list(days: list[dict], summary: dict, trip: Trip, closet: list
                 [
                     {
                         "role": "user",
-                        "content": _pack_prompt((days, summary), trip, closet, error_note),
+                        "content": _pack_prompt((days, summary), trip, shown, error_note),
                     }
                 ],
                 # Open-ended schema (see _pack_prompt) — closet_outfit's 560 is not
@@ -166,6 +183,7 @@ async def packing_list(days: list[dict], summary: dict, trip: Trip, closet: list
                 # accessory slots since 2026-11-24, hence 1400 -> 1600).
                 max_tokens=1600,
                 timeout=90,
+                json_only=True,
             )
         )
         if out is None or not isinstance(out.get("pack"), list) or not isinstance(out.get("bullets"), list):
@@ -177,11 +195,13 @@ async def packing_list(days: list[dict], summary: dict, trip: Trip, closet: list
         for entry in out["pack"]:
             if not isinstance(entry, dict):
                 continue
-            iid = entry.get("id")
+            # An alias, or a real id given back as is: one the model was never shown
+            # cannot be guessed, so accepting it costs nothing.
+            iid = alias.get(str(entry.get("id")), entry.get("id"))
             # An entry with no id at all is malformed model output, and belongs
             # in `bad` with every other unknown id rather than reaching seen/by_id.
             if iid is None or iid not in by_id:
-                bad.append(iid)
+                bad.append(entry.get("id"))
                 continue
             if iid in seen:  # the model listing the same item twice
                 continue
@@ -228,5 +248,5 @@ async def packing_list(days: list[dict], summary: dict, trip: Trip, closet: list
             text += f"\n\nTip: {tip}"
         # The plan is validated by the caller AFTER the top-up, against the final
         # pack — but only ids the model named here can appear in it.
-        return {"pack": pack, "gaps": gaps, "text": text, "plan": out.get("plan")}
+        return {"pack": pack, "gaps": gaps, "text": text, "plan": _real_ids(out.get("plan"), alias)}
     return None

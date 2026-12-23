@@ -3986,7 +3986,12 @@ async function scanCalendar(){
       // flight now lands (review: a return moved 4 days left the trip short).
       const f=evs.find(x=>x.id===t.returnId), c=f&&toCandidate(e,f);
       if(t.auto&&c&&c.end!==t.end&&c.end>=t.start){ t.end=c.end; grew=true; }
-      continue;
+      // GONE from the calendar (cancelled, rebooked as a new entry): an untouched
+      // automatic trip lets go of it, ends with its own flight again, and looks
+      // for the return that is there now. One saved by hand keeps what the user set.
+      if(!f&&t.auto){
+        delete t.returnId; const solo=toCandidate(e); if(solo) t.end=solo.end; grew=true;
+      }else continue;
     }
     const f=findReturnLeg(e,evs,claimed); if(!f) continue;
     // Recorded either way, so the claim is never invisible; only the dates differ.

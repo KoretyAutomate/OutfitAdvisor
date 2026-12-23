@@ -572,6 +572,15 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("an unclear card's 'return' is not rejected with it",
     !ev("tripsRejected").includes("xx101"), ev("tripsRejected"));
 
+  console.log("\n--- 20. a cancelled return is let go of ---------------------------");
+  device([OUT, BACK], TRIAGE);
+  d = await ev("scanCalendar()");
+  const REBOOKED = { ...BACK, id: "rebooked", startDate: BACK.startDate + 4 * DAY, endDate: BACK.endDate + 4 * DAY };
+  ev(`readAllowedEvents = async () => ${JSON.stringify([OUT, REBOOKED])};`);
+  d = await ev("scanCalendar()");
+  check("an automatic trip whose return vanished takes the rebooked one",
+    ev("trips[0].returnId") === "rebooked" && ev("trips[0].end") === isoOf(REBOOKED.endDate), ev("trips[0]"));
+
   console.log("\n--- 10. the picker offers each place once -----------------------");
   ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);
   const nyc = await ev(`geocodeMany("NYC")`);

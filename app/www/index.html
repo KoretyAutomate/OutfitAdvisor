@@ -3842,9 +3842,20 @@ function isReturnLeg(out,back){
 /* The return leg of `e` among `events`, or null. Only a pair that still makes a
    trip of at most 30 nights counts: one that would be too long is not a pair, so
    the outbound is judged on its own as it always was instead of vanishing with it. */
+/* The search STOPS at the next departure on the same route: two JFK→HND trips a
+   fortnight apart, the first with no return entered (or one landing at EWR), must
+   not hand the first the SECOND trip's return — that spans the days at home and
+   leaves the second trip two days of clothes (pre-push review, 2026-12-23). */
 function findReturnLeg(e,events,taken){
-  return (events||[]).find(f=>f!==e&&!taken.has(f.id)&&f.startDate>e.startDate&&
-    f.startDate<=e.endDate+TRIP_LEG_DAYS*DAY_MS&&isReturnLeg(e,f)&&!!toCandidate(e,f))||null;
+  const out=legRoute(e); if(!out) return null;
+  const later=(events||[]).filter(f=>f!==e&&f.startDate>e.startDate&&
+    f.startDate<=e.endDate+TRIP_LEG_DAYS*DAY_MS).sort((a,b)=>a.startDate-b.startDate);
+  for(const f of later){
+    const r=legRoute(f);
+    if(r&&r.from===out.from&&r.to===out.to) return null;
+    if(!taken.has(f.id)&&isReturnLeg(e,f)&&toCandidate(e,f)) return f;
+  }
+  return null;
 }
 
 /* The calendars they ticked, as a set of ids — the one allow-list the trip scan and

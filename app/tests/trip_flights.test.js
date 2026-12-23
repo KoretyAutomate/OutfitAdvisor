@@ -127,8 +127,14 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("each outbound finds its OWN return, the nearer one",
     ev(`findReturnLeg(${JSON.stringify(OUT)}, ${all}, new Set()).id`) === "xx101" &&
     ev(`findReturnLeg(${JSON.stringify(NEXT)}, ${all}, new Set()).id`) === "xx101b");
-  check("a return already used by a settled trip is not offered again",
-    ev(`findReturnLeg(${JSON.stringify(OUT)}, ${all}, new Set(["xx101"])).id`) === "xx101b");
+  check("a return already used by a settled trip is not offered again — nor the next trip's",
+    ev(`findReturnLeg(${JSON.stringify(OUT)}, ${all}, new Set(["xx101"]))`) === null);
+  // Two trips on the same route 12 days apart; the first's return was never entered.
+  const SOON = { ...OUT, id: "xx100s", startDate: OUT.startDate + 12 * DAY, endDate: OUT.endDate + 12 * DAY };
+  const SOONBACK = { ...BACK, id: "xx101s", startDate: BACK.startDate + 12 * DAY, endDate: BACK.endDate + 12 * DAY };
+  check("the search stops at the next departure on the same route",
+    ev(`findReturnLeg(${JSON.stringify(OUT)}, ${JSON.stringify([OUT, SOON, SOONBACK])}, new Set())`) === null &&
+    ev(`findReturnLeg(${JSON.stringify(SOON)}, ${JSON.stringify([OUT, SOON, SOONBACK])}, new Set()).id`) === "xx101s");
   check("a 'return' more than TRIP_LEG_DAYS later is not paired",
     ev(`findReturnLeg(${JSON.stringify(OUT)}, ${JSON.stringify([OUT, { ...BACK, startDate: OUT.endDate + 31 * DAY, endDate: OUT.endDate + 31 * DAY + H }])}, new Set())`) === null);
   check("nor one that would make the trip longer than 30 nights",

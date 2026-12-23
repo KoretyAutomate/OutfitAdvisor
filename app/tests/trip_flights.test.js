@@ -515,6 +515,20 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
       [ev("trips").map(t => [t.calId, t.place, t.end]), ev("candidates").map(c => c.calId)]);
   }
 
+  console.log("\n--- 17. a rescheduled return moves the trip's end ----------------");
+  device([OUT, BACK], TRIAGE);
+  d = await ev("scanCalendar()");
+  const MOVED = { ...BACK, startDate: BACK.startDate + 4 * DAY, endDate: BACK.endDate + 4 * DAY };
+  ev(`readAllowedEvents = async () => ${JSON.stringify([OUT, MOVED])};`);
+  d = await ev("scanCalendar()");
+  check("an untouched automatic trip follows its return to the new date",
+    ev("trips[0].end") === isoOf(MOVED.endDate) && ev("trips[0].returnId") === "xx101", ev("trips[0]"));
+  ev("delete trips[0].auto;");
+  ev(`readAllowedEvents = async () => ${JSON.stringify([OUT, BACK])};`);
+  d = await ev("scanCalendar()");
+  check("one saved by hand keeps its dates when the return moves",
+    ev("trips[0].end") === isoOf(MOVED.endDate), ev("trips[0]"));
+
   console.log("\n--- 10. the picker offers each place once -----------------------");
   ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);
   const nyc = await ev(`geocodeMany("NYC")`);

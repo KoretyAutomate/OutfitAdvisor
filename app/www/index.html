@@ -3973,7 +3973,15 @@ async function scanCalendar(){
   for(const e of evs) if(have.has(e.id)){
     // A trip that already has its return has nothing to look for: searching again
     // would claim, and hide, some later flight that belongs to no trip at all.
-    const t=trips.find(x=>x.calId===e.id); if(!t||t.returnId) continue;
+    const t=trips.find(x=>x.calId===e.id); if(!t) continue;
+    if(t.returnId){
+      // Already paired: never search for a replacement, but follow the recorded
+      // return if it was RESCHEDULED — an untouched automatic trip ends when that
+      // flight now lands (review: a return moved 4 days left the trip short).
+      const f=evs.find(x=>x.id===t.returnId), c=f&&toCandidate(e,f);
+      if(t.auto&&c&&c.end!==t.end&&c.end>=t.start){ t.end=c.end; grew=true; }
+      continue;
+    }
     const f=findReturnLeg(e,evs,claimed); if(!f) continue;
     // Recorded either way, so the claim is never invisible; only the dates differ.
     taken.add(f.id); t.returnId=f.id; grew=true;

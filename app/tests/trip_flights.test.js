@@ -258,6 +258,29 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
     ev("(candidates.find(c=>c.calId==='xx100')||{}).nights") === 1,
     ev("candidates"));
 
+  console.log("\n--- 8. the user's 'Not a trip' holds over pairing --------------");
+  device([OUT, BACK], TRIAGE);
+  ev(`tripsDismissed = ["xx101"];`);
+  d = await ev("scanCalendar()");
+  check("a return the user dismissed does not stretch the outbound",
+    d.added === 1 && ev("trips[0].end") === isoOf(OUT.endDate), [d, ev("trips[0]")]);
+
+  // The outbound is asked about (the model was unsure); its return, judged alone
+  // as a flight HOME, is skipped — but must not join the dismissed list, or the
+  // trip would lose its return for good once the user says "It's a trip".
+  const unsure = `(b) => /→ New York/.test(b.title)
+    ? {isTrip:true, city:"New York", country:"United States", type:"vacation", confidence:.9, reason:"home"}
+    : ${JSON.stringify({ ...TRIAGE, confidence: 0.4 })}`;
+  const LATER = { ...OUT, id: "xx100L", startDate: OUT.startDate + 9 * DAY, endDate: OUT.endDate + 9 * DAY };
+  device([OUT, BACK, LATER], unsure);
+  d = await ev("scanCalendar()");
+  check("the open trip's return, skipped as a flight home, is not remembered as dismissed",
+    !ev("tripsDismissed").includes("xx101"), [d, ev("tripsDismissed")]);
+  ev(`trips.push({id:"trp-x",calId:"xx100",title:"t",start:"${isoOf(OUT.startDate)}",end:"${isoOf(OUT.endDate)}",
+       lat:35.7,lon:139.7,place:"Tokyo",type:"business",styles:["smart"],notifyDays:2,packed:[]});`);
+  check("so once the user confirms the outbound, its return is still there to pair",
+    ev(`findReturnLeg(${JSON.stringify(OUT)}, ${JSON.stringify([OUT, BACK, LATER])}, new Set()).id`) === "xx101");
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

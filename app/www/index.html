@@ -3853,7 +3853,10 @@ function findReturnLeg(e,events,taken){
   for(const f of later){
     const r=legRoute(f);
     if(r&&r.from===out.from&&r.to===out.to) return null;
-    if(!taken.has(f.id)&&isReturnLeg(e,f)&&toCandidate(e,f)) return f;
+    // A flight the user said is "Not a trip" (a cancelled return) never stretches
+    // another trip. The scan never auto-dismisses a return leg (scanCalendar), so
+    // everything in this list is either the user's own no or no one's return.
+    if(!taken.has(f.id)&&!tripsDismissed.includes(f.id)&&isReturnLeg(e,f)&&toCandidate(e,f)) return f;
   }
   return null;
 }
@@ -3947,7 +3950,13 @@ async function scanCalendar(){
       if(back) taken.add(back.id);
       decided.added++;
     }else if(v.decision==="skip"){
-      tripsDismissed.push(c.calId); decided.skipped++;
+      /* Not remembered when this entry flies an EARLIER entry's route backwards: it
+         is a return leg, judged "a trip home" because its own trip is still open
+         (asked about, not yet confirmed). Dismissing it would make the dismissed
+         list — which pairing honours as the user's "Not a trip" — lose that trip
+         its return for good. It is only re-judged next scan, and costs one call. */
+      if(!evs.some(p=>p.startDate<e.startDate&&isReturnLeg(p,e))) tripsDismissed.push(c.calId);
+      decided.skipped++;
     }else{ still.push({...c, why:v.why||"", guess:v.guess||{}}); decided.asked++; }
   }
   candidates=still;

@@ -638,6 +638,32 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("a return moved past 30 nights is not followed",
     ev("trips[0].end") === isoOf(BACK.endDate), ev("trips"));
 
+  console.log("\n--- 23. the hotel booked during the trip says which Tokyo -------");
+  // A fictional hotel, shaped like a real booking's calendar entry.
+  const HOTEL = { id: "htl", calendarId: "c1", isAllDay: false, title: "Tokyo hotel: Example Inn",
+    location: "1-2-3 Example-cho, Minato-ku, Tokyo 105-0000, Japan",
+    startDate: DAY0 + DAY + 1 * H, endDate: DAY0 + DAY + 21 * H };
+  device([OUT, HOTEL, BACK], { ...TRIAGE, country: null });
+  d = await ev("scanCalendar()");
+  check("no country from the model, but the hotel's address: the trip adds itself",
+    ev("trips.length") === 1 && Math.abs(ev("trips[0].lat") - 35.69) < 0.1 && ev("candidates.length") === 0,
+    [ev("trips"), ev("candidates")]);
+  check("…and the address never leaves the phone",
+    !JSON.stringify(ev("globalThis.__triaged")).includes("Example-cho") &&
+    !JSON.stringify(ev("globalThis.__geoAsked")).includes("Example-cho"), ev("globalThis.__geoAsked"));
+  const OSAKA = { ...HOTEL, id: "osk", location: "4-5-6 Example-dori, Kita-ku, Osaka 530-0000, Japan" };
+  device([OUT, OSAKA, BACK], { ...TRIAGE, country: null });
+  d = await ev("scanCalendar()");
+  check("a hotel in another city says nothing about this Tokyo: it still asks",
+    ev("trips.length") === 0 && ev("candidates.length") === 1, ev("trips"));
+  check("…and the address is not saved with the card",
+    !JSON.stringify(ev("candidates")).includes("Example-dori"), ev("candidates"));
+  const HOTEL_LATER = { ...HOTEL, id: "late", startDate: HOTEL.startDate + 10 * DAY, endDate: HOTEL.endDate + 10 * DAY };
+  device([OUT, HOTEL_LATER, BACK], { ...TRIAGE, country: null });
+  d = await ev("scanCalendar()");
+  check("a hotel outside the trip's dates is not this trip's",
+    ev("trips.length") === 0, ev("trips"));
+
   console.log("\n--- 10. the picker offers each place once -----------------------");
   ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);
   const nyc = await ev(`geocodeMany("NYC")`);

@@ -1998,7 +1998,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.67";
+const WEB_BUILD="1.68";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -3649,6 +3649,30 @@ async function placeTriaged(city,country){
    Never coordinates: nothing here was placed unattended, and the sheet looks the
    name up only once the user has said it is a trip. */
 const guessType=t=>t&&(t.type==="business"||t.type==="vacation")?t.type:"";
+/* Where you SLEEP says where you are going (user, 2026-12-23: "It should read it
+   based on the hotel reservations"). A flight's location is the airport it leaves
+   from; the hotel booked inside the trip carries a full address —
+   "2-14-24 Higashi-Shimbashi, Minato-ku, Tokyo 105-0021, Japan" — whose last part
+   is the country. So when the model names a city but no country, an event during
+   the trip whose address names that same city settles WHICH Tokyo, and the
+   villages in Papua New Guinea and Nepal stop being a question. Read on the phone
+   only: no address is sent anywhere; the geocoder still sees "Tokyo, Japan".
+   The city must appear in the address as a whole word, before the country: a
+   hotel in Osaka does not make a Tokyo flight's Tokyo Japanese by accident. */
+function stayCountry(city,stays){
+  const want=String(city||"").normalize("NFKC").trim().toLowerCase();
+  if(!want) return "";
+  const word=new RegExp("(^|[^\\p{L}])"+want.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"($|[^\\p{L}])","u");
+  for(const loc of stays||[]){
+    const parts=String(loc).normalize("NFKC").split(",").map(x=>x.trim()).filter(Boolean);
+    if(parts.length<2) continue;
+    const country=parts[parts.length-1];
+    // A country is words, not a postcode or a "NY 10001".
+    if(/\d/.test(country)) continue;
+    if(word.test(parts.slice(0,-1).join(", ").toLowerCase())) return geoCountryName(country);
+  }
+  return "";
+}
 function guessOf(t){
   const city=String(t.city||"").trim();
   const country=geoCountryName(t.country);
@@ -3710,6 +3734,10 @@ async function triageCandidate(c){
   }
 
   if(!t.isTrip) return {decision:"skip", why:t.reason||"not travel"};
+  // No country from the model (or an older server): a booking during the trip may say.
+  if(t.city&&!geoCountryName(t.country)){
+    const sc=stayCountry(t.city,c.stays); if(sc) t={...t,country:sc};
+  }
   // The city checks are for a destination we do NOT know. With a taught code we do:
   // the model is being asked only whether this is travel, and it routinely returns
   // no city for "BOS OFF" precisely because it can see that is an office code and
@@ -4045,7 +4073,11 @@ async function scanCalendar(){
     const back=e.startDate>=isoMs(today)?findReturnLeg(e,evs,claimed):null;
     const c=toCandidate(e,back);
     if(!c||c.end<today||c.start>horizon) continue;
-    let v=await triageCandidate(c);
+    // Addresses of what else is in the calendar during the trip — the hotel. Used
+    // for the country only, kept on the phone, and not saved with the card.
+    const stays=evs.filter(x=>x.id!==e.id&&(!back||x.id!==back.id)&&x.location&&x.startDate&&x.endDate&&
+      dayISO(x.startDate)<=c.end&&legEnd(x)>=c.start).map(x=>String(x.location));
+    let v=await triageCandidate({...c,stays});
     // Unclear which way it flies: ask, and hold nothing back — if this is really
     // a flight home, the "return" it was paired with is the next trip out. Judged
     // whatever the triage said: an entry asked about for another reason (no home,

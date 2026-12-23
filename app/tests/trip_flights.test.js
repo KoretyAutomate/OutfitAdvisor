@@ -358,6 +358,32 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
     ev("globalThis.__triaged").some(b => b.title === BACK.title) && !ev("tripsDismissed").includes("xx101"),
     [ev("globalThis.__triaged").map(b => b.title), ev("tripsDismissed")]);
 
+  console.log("\n--- 12. second-round review: unclear direction, stale returns -----");
+  // Home unset: every entry is asked. A flight home must still not hold back the
+  // next departure as its "return".
+  device([AWAY_OUT, HOME_AGAIN, OUT, BACK], byTitle);
+  ev("home = null;");
+  d = await ev("scanCalendar()");
+  check("asked for another reason, a flight home still holds nothing back",
+    ev("candidates").some(c => c.calId === "xx100"), ev("candidates").map(c => c.calId));
+
+  // A candidate whose proposed return has since become a trip of its own.
+  device([OUT, BACK], TRIAGE);
+  ev(`trips = [{id:"other",calId:"xx101",title:"t",start:"${isoOf(BACK.startDate)}",end:"${isoOf(BACK.endDate)}",
+       lat:40.7,lon:-74,place:"New York",type:"vacation",styles:["casual"],notifyDays:2,packed:[]}];
+     candidates = [toCandidate(${JSON.stringify(OUT)}, ${JSON.stringify(BACK)})]; renderTrips();`);
+  doc.querySelector("#candList [data-conf]").click();
+  await drain(20);
+  check("a return another trip has claimed is dropped when the sheet opens",
+    !ev("tsheet.trip.returnId") && ev("tsheet.trip.end") === isoOf(OUT.endDate),
+    [ev("tsheet.trip.returnId"), ev("tsheet.trip.end")]);
+  ev(`tsheet.trip.lat=35.7; tsheet.trip.lon=139.7; tsheet.trip.place="Tokyo"; tsheet.trip.returnId="xx101";`);
+  doc.getElementById("tsSave").click();
+  await drain(20);
+  check("…and again at the moment of saving: one flight is never two trips' legs",
+    ev("trips").filter(t => t.calId === "xx101" || t.returnId === "xx101").length === 1, ev("trips"));
+  ev("closeTripSheet(); document.getElementById('packWrap').classList.remove('show');");
+
   console.log("\n--- 10. the picker offers each place once -----------------------");
   ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);
   const nyc = await ev(`geocodeMany("NYC")`);

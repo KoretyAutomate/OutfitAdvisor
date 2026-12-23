@@ -3799,8 +3799,11 @@ function toCandidate(ev,back){
   const end=dayISO(last.isAllDay?last.endDate-1:last.endDate);
   const nights=nightsBetween(start,end);
   if(nights<1||nights>30) return null;
+  // soloEnd: where the trip ends if the paired return turns out not to be its own
+  // (taken by another trip before the user confirms this one).
+  const soloEnd=dayISO(ev.isAllDay?ev.endDate-1:ev.endDate);
   return {calId:ev.id,title:ev.title||"(untitled)",start,end,nights,
-          hint:(ev.location||"").trim(),...(back?{returnId:back.id}:{})};
+          hint:(ev.location||"").trim(),...(back?{returnId:back.id,soloEnd}:{})};
 }
 
 /* ── outbound + return: one trip ──
@@ -3966,9 +3969,11 @@ async function scanCalendar(){
     if(!c||c.end<today||c.start>horizon) continue;
     let v=await triageCandidate(c);
     // Unclear which way it flies: ask, and hold nothing back — if this is really
-    // a flight home, the "return" it was paired with is the next trip out.
-    const unclear=v.decision==="trip"&&wayHomeOrOut(e,evs,taken);
-    if(unclear)
+    // a flight home, the "return" it was paired with is the next trip out. Judged
+    // whatever the triage said: an entry asked about for another reason (no home,
+    // advisor offline, low confidence) must not hold that next trip back either.
+    const unclear=wayHomeOrOut(e,evs,taken);
+    if(unclear&&v.decision==="trip")
       v={decision:"ask", why:"the flight before it flew this route the other way — is this the way out?",
          guess:{type:v.type==="business"?"business":"vacation",city:v.city}};
     if(v.decision==="trip"){
@@ -4886,6 +4891,9 @@ function renderTrips(){
       </div>
     </div>`).join(""):"";
 }
+
+/* Does some OTHER saved trip already fly on this calendar entry? */
+const returnClaimed=(id,selfId)=>trips.some(t=>t.id!==selfId&&(t.calId===id||t.returnId===id));
 
 /* ── trip confirm sheet ── */
 let tsheet=null; // {trip, isNew, matches[]}
@@ -7927,8 +7935,13 @@ $("candList").onclick=async e=>{
       toast("That flight is already part of a trip"); return;
     }
     const gs=c.guess||{}, type=gs.type||"vacation";
-    openTripSheet({id:"trp-"+uuid(),calId:c.calId,title:c.title,start:c.start,end:c.end,
-      ...(c.returnId?{returnId:c.returnId}:{}),
+    // The return was proposed at scan time. If a trip has since claimed that flight
+    // — as its own departure or its return — it is not this trip's: drop it and
+    // end the trip with this flight, as before pairing.
+    const ret=c.returnId&&!returnClaimed(c.returnId,null)?c.returnId:"";
+    openTripSheet({id:"trp-"+uuid(),calId:c.calId,title:c.title,start:c.start,
+      end:ret||!c.soloEnd?c.end:c.soloEnd,
+      ...(ret?{returnId:ret}:{}),
       type,styles:type==="business"?["smart","casual"]:["casual"],
       notifyDays:2,laundryBefore:false,packed:[]},true,c.hint);
     // The model's city goes in the box and is looked up now that the user has
@@ -8023,6 +8036,8 @@ $("tsSave").onclick=async()=>{
   // data, and a corrected destination, dates or reminder settings are not derived —
   // re-scanning would not bring them back.
   delete t.auto;
+  // Checked again at the moment of saving: one flight is never two trips' legs.
+  if(t.returnId&&returnClaimed(t.returnId,t.id)) delete t.returnId;
   if(idx>=0) trips[idx]=t; else trips.push(t);
   // Its return leg is part of this trip now, not a candidate of its own.
   candidates=candidates.filter(c=>c.calId!==t.calId&&(!t.returnId||c.calId!==t.returnId));

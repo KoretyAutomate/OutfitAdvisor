@@ -426,8 +426,19 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   ev("delete trips[0].auto;");                       // saved by hand: the user's now
   ev(`readAllowedEvents = async () => ${JSON.stringify([OUT, BACK])};`);
   d = await ev("scanCalendar()");
-  check("one the user saved by hand keeps the dates they chose",
-    ev("trips[0].end") === isoOf(OUT.endDate) && !ev("trips[0].returnId"), ev("trips[0]"));
+  check("one the user saved by hand keeps the dates they chose (its return is recorded)",
+    ev("trips[0].end") === isoOf(OUT.endDate) && ev("trips[0].returnId") === "xx101", ev("trips[0]"));
+
+  // A saved trip already paired; then an unrelated EWR→HND and an overnight HND→JFK.
+  const EWR_OUT = { ...OUT, id: "ewr-out", title: "Sky Air XX200: Newark (EWR) → Tokyo Haneda (HND)",
+    startDate: OUT.startDate + 5 * DAY, endDate: OUT.endDate + 5 * DAY };
+  const NIGHT_BACK = { ...BACK, id: "night-back", startDate: BACK.startDate + 6 * DAY, endDate: BACK.startDate + 7 * DAY };
+  device([OUT, BACK, EWR_OUT, NIGHT_BACK], TRIAGE);
+  ev(`trips = [{id:"p",calId:"xx100",returnId:"xx101",title:"t",start:"${isoOf(OUT.startDate)}",end:"${isoOf(BACK.endDate)}",
+       lat:35.7,lon:139.7,place:"Tokyo",type:"business",styles:["smart"],notifyDays:2,packed:[]}];`);
+  d = await ev("scanCalendar()");
+  check("a trip that has its return claims no other flight",
+    ev("globalThis.__triaged").some(b => b.title === NIGHT_BACK.title), ev("globalThis.__triaged").map(b => b.title));
 
   // The automatic lookup must not land under text the user has since typed.
   ev(`trips=[]; openTripSheet({id:"s1",calId:"s1",title:"t",start:"${isoOf(OUT.startDate)}",end:"${isoOf(BACK.endDate)}",

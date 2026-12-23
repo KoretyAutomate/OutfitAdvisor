@@ -3962,10 +3962,14 @@ async function scanCalendar(){
   // the dates they chose (pre-push review, 2026-12-23).
   let grew=false;
   for(const e of evs) if(have.has(e.id)){
+    // A trip that already has its return has nothing to look for: searching again
+    // would claim, and hide, some later flight that belongs to no trip at all.
+    const t=trips.find(x=>x.calId===e.id); if(!t||t.returnId) continue;
     const f=findReturnLeg(e,evs,claimed); if(!f) continue;
-    taken.add(f.id);
-    const t=trips.find(x=>x.calId===e.id), c=toCandidate(e,f);
-    if(t&&t.auto&&!t.returnId&&c&&c.end>t.end){ t.end=c.end; t.returnId=f.id; grew=true; }
+    // Recorded either way, so the claim is never invisible; only the dates differ.
+    taken.add(f.id); t.returnId=f.id; grew=true;
+    const c=toCandidate(e,f);
+    if(t.auto&&c&&c.end>t.end) t.end=c.end;
   }
 
   // Judge them instead of handing the user a list to sort out. Anything that is

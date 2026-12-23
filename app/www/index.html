@@ -3927,7 +3927,10 @@ async function scanCalendar(){
      outbound of the NEXT trip (HND→JFK, then JFK→HND), and consuming on sight let
      it swallow that next departure (pre-push review, 2026-12-23). Judged on its own,
      it is a "trip" to home — under 100 km, skipped — and the next one is untouched. */
-  const taken=new Set();
+  // Seeded from the return ids saved ON the trips: once a trip's outbound is older
+  // than the look-back, the text can no longer say whose return that is, and a
+  // finished trip's return would pair with the next departure (pre-push review).
+  const taken=new Set(trips.map(t=>t.returnId).filter(Boolean));
   for(const e of evs) if(have.has(e.id)){ const f=findReturnLeg(e,evs,taken); if(f) taken.add(f.id); }
 
   // Judge them instead of handing the user a list to sort out. Anything that is
@@ -3946,7 +3949,8 @@ async function scanCalendar(){
       trips.push({id:"trp-"+uuid(),calId:c.calId,title:c.title,start:c.start,end:c.end,
         lat:v.lat,lon:v.lon,tz:v.tz||"",place:v.place||v.city,type:v.type,
         styles:v.type==="business"?["smart","casual"]:["casual"],
-        notifyDays:2,laundryBefore:false,packed:[],auto:true,km:v.km});
+        notifyDays:2,laundryBefore:false,packed:[],auto:true,km:v.km,
+        ...(back?{returnId:back.id}:{})});
       if(back) taken.add(back.id);
       decided.added++;
     }else if(v.decision==="skip"){
@@ -4014,7 +4018,9 @@ async function geocodeMany(city){
   // Niigata, above Tokyo itself (2026-12-23).
   const exact=uniq.filter(x=>geoPlaceExact(city,x));
   const hit=uniq.filter(x=>!geoPlaceExact(city,x)&&geoPlaceMatches(city,x));
-  const miss=uniq.filter(x=>!geoPlaceMatches(city,x));
+  // Disjoint from `exact`: the alias table lets "NYC" be exactly New York while
+  // the loose test says no, and one place would otherwise be offered twice.
+  const miss=uniq.filter(x=>!geoPlaceExact(city,x)&&!geoPlaceMatches(city,x));
   const ranked=geoNearestFirst(exact).concat(geoNearestFirst(hit),geoNearestFirst(miss));
   return (home&&home.lat!=null)
     ? ranked.map(g=>({...g,km:Math.round(haversineKm(home.lat,home.lon,g.lat,g.lon))}))
@@ -7888,6 +7894,7 @@ $("candList").onclick=async e=>{
     const c=candidates.find(x=>x.calId===conf.dataset.conf); if(!c) return;
     const gs=c.guess||{}, type=gs.type||"vacation";
     openTripSheet({id:"trp-"+uuid(),calId:c.calId,title:c.title,start:c.start,end:c.end,
+      ...(c.returnId?{returnId:c.returnId}:{}),
       type,styles:type==="business"?["smart","casual"]:["casual"],
       notifyDays:2,laundryBefore:false,packed:[]},true,c.hint);
     // The model's city goes in the box and is looked up now that the user has

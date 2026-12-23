@@ -281,6 +281,36 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("so once the user confirms the outbound, its return is still there to pair",
     ev(`findReturnLeg(${JSON.stringify(OUT)}, ${JSON.stringify([OUT, BACK, LATER])}, new Set()).id`) === "xx101");
 
+  console.log("\n--- 9. a finished trip's return stays its own ------------------");
+  device([OUT, BACK], TRIAGE);
+  d = await ev("scanCalendar()");
+  check("an added trip remembers its return flight", ev("trips[0].returnId") === "xx101", ev("trips[0]"));
+  // Later on: the outbound has dropped out of what the scan reads, its return
+  // (6 days ago) has not, and another departure is a week out — close enough to
+  // pair with that return on text alone.
+  const SHIFT = -15 * DAY;
+  const PAST_BACK = { ...BACK, startDate: BACK.startDate + SHIFT, endDate: BACK.endDate + SHIFT };
+  const NEW_OUT = { ...OUT, id: "xx100n" };
+  const saved = ev("JSON.stringify(trips)");
+  device([PAST_BACK, NEW_OUT], (b) => b);
+  ev(`trips = ${saved};`);
+  ev(`readAllowedEvents = async () => ${JSON.stringify([PAST_BACK, NEW_OUT])};`);
+  ev(`triageCandidate = async (c) => (globalThis.__triaged.push(c), {decision:"ask", why:"x", guess:{}});`);
+  d = await ev("scanCalendar()");
+  check("…so it cannot pair with — and swallow — the next departure",
+    !ev("globalThis.__triaged").some(c => c.calId === "xx101") &&
+    ev("globalThis.__triaged").some(c => c.calId === "xx100n"), ev("globalThis.__triaged"));
+  check("a trip confirmed by hand remembers it too",
+    ev(`(()=>{candidates=[{calId:"z1",title:"t",start:"${isoOf(OUT.startDate)}",end:"${isoOf(BACK.endDate)}",
+      nights:2,hint:"",returnId:"zr",guess:{}}]; renderTrips();
+      document.querySelector('#candList [data-conf]').click(); return tsheet&&tsheet.trip.returnId;})()`) === "zr");
+  ev("closeTripSheet()");
+
+  console.log("\n--- 10. the picker offers each place once -----------------------");
+  ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);
+  const nyc = await ev(`geocodeMany("NYC")`);
+  check("'NYC' lists New York once, not twice", nyc.length === 1, nyc.map(g => g.place));
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

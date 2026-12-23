@@ -3659,17 +3659,38 @@ const guessType=t=>t&&(t.type==="business"||t.type==="vacation")?t.type:"";
    only: no address is sent anywhere; the geocoder still sees "Tokyo, Japan".
    The city must appear in the address as a whole word, before the country: a
    hotel in Osaka does not make a Tokyo flight's Tokyo Japanese by accident. */
+// Every country's name, in English and Japanese, from the platform's own region
+// list: the last part of an address counts only if it IS a country (review: a
+// venue name, "Example Conference Center", was taken for one).
+let KNOWN_COUNTRIES=null;
+function isCountryName(v){
+  if(!KNOWN_COUNTRIES){
+    KNOWN_COUNTRIES=new Set(Object.keys(GEO_COUNTRY_ALIAS));
+    try{
+      const names=["en","ja"].map(l=>new Intl.DisplayNames([l],{type:"region"}));
+      const A=65;
+      for(let a=0;a<26;a++) for(let b=0;b<26;b++){
+        const code=String.fromCharCode(A+a,A+b);
+        for(const n of names){ const x=n.of(code); if(x&&x!==code) KNOWN_COUNTRIES.add(x.normalize("NFKC").toLowerCase()); }
+      }
+    }catch(e){ /* no region list: only the aliases count — fewer answers, never wrong ones */ }
+  }
+  return KNOWN_COUNTRIES.has(String(v||"").normalize("NFKC").trim().toLowerCase());
+}
 function stayCountry(city,stays){
   const want=String(city||"").normalize("NFKC").trim().toLowerCase();
   if(!want) return "";
-  const word=new RegExp("(^|[^\\p{L}])"+want.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"($|[^\\p{L}])","u");
   for(const loc of stays||[]){
     const parts=String(loc).normalize("NFKC").split(",").map(x=>x.trim()).filter(Boolean);
     if(parts.length<2) continue;
     const country=parts[parts.length-1];
-    // A country is words, not a postcode or a "NY 10001".
-    if(/\d/.test(country)) continue;
-    if(word.test(parts.slice(0,-1).join(", ").toLowerCase())) return geoCountryName(country);
+    if(!isCountryName(country)) continue;
+    // The city must BE one of the address's parts, once a postcode is taken off
+    // ("Tokyo 105-0021" is Tokyo); a street or venue that merely contains the
+    // word ("12 Tokyo Road, Kathmandu, Nepal") is not (review).
+    const locality=parts.slice(0,-1).some(x=>
+      x.split(/\s+/).filter(w=>!/\d/.test(w)).join(" ").toLowerCase()===want);
+    if(locality) return geoCountryName(country);
   }
   return "";
 }

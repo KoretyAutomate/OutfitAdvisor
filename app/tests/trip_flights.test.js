@@ -658,6 +658,14 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
     ev("trips.length") === 0 && ev("candidates.length") === 1, ev("trips"));
   check("…and the address is not saved with the card",
     !JSON.stringify(ev("candidates")).includes("Example-dori"), ev("candidates"));
+  check("a street that only contains the city's name is not the city",
+    ev(`stayCountry("Tokyo", ["12 Tokyo Road, Kathmandu, Nepal"])`) === "");
+  check("a venue in last place is not a country, and the next address is still read",
+    ev(`stayCountry("Tokyo", ["Tokyo, Example Conference Center", ${JSON.stringify(HOTEL.location)}])`) === "Japan");
+  check("a US address: the state and ZIP part is not the city, USA is a country",
+    ev(`stayCountry("Boston", ["1 Main St, Boston, MA 02110, USA"])`) === "United States");
+  check("a hotel in another city first does not stop the search",
+    ev(`stayCountry("Tokyo", [${JSON.stringify(OSAKA.location)}, ${JSON.stringify(HOTEL.location)}])`) === "Japan");
   const HOTEL_LATER = { ...HOTEL, id: "late", startDate: HOTEL.startDate + 10 * DAY, endDate: HOTEL.endDate + 10 * DAY };
   device([OUT, HOTEL_LATER, BACK], { ...TRIAGE, country: null });
   d = await ev("scanCalendar()");

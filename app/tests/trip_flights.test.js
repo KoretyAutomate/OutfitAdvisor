@@ -247,14 +247,42 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("the asked trip's return is not shown as a second card",
     !ev("candidates").some(c => c.calId === "xx101"), ev("candidates").map(c => c.calId));
 
-  // Back-to-back trips: the earlier return is explained by ITS outbound, so the
-  // next departure is clearly a new trip and adds itself.
+  // Back-to-back trips: once the earlier trip is SAVED (as a scan before it left
+  // does), its return is a known return, and the next departure adds itself.
   const PREV_OUT = { ...OUT, id: "prev-out", startDate: DAY0 - 25 * DAY, endDate: DAY0 - 24 * DAY };
   const PREV_BACK = { ...ORPHAN, id: "prev-back" };
   device([PREV_OUT, PREV_BACK, OUT, BACK], byTitle);
+  ev(`trips = [{id:"prev",calId:"prev-out",returnId:"prev-back",title:"t",start:"${isoOf(PREV_OUT.startDate)}",
+       end:"${isoOf(PREV_BACK.endDate)}",lat:35.7,lon:139.7,place:"Tokyo",type:"business",styles:["smart"],
+       notifyDays:2,packed:[]}];`);
   d = await ev("scanCalendar()");
-  check("back-to-back trips: the next one still adds itself",
-    d.added === 1 && ev("trips[0].calId") === "xx100" && ev("trips[0].end") === isoOf(BACK.endDate), d);
+  check("back-to-back trips: with the earlier one saved, the next adds itself",
+    d.added === 1 && ev("trips").some(t => t.calId === "xx100" && t.end === isoOf(BACK.endDate)), d);
+  device([PREV_OUT, PREV_BACK, OUT, BACK], byTitle);
+  d = await ev("scanCalendar()");
+  check("…unsaved, the history proves nothing, so it is asked about — not lost",
+    d.added === 0 && ev("candidates").some(c => c.calId === "xx100"), [d, ev("candidates").map(c => c.calId)]);
+
+  // The reviewer's alternating run, from a home far from the airport: out, back,
+  // out, back(home), out, back. Nothing may be invented and the trip ahead not lost.
+  const RUN = [-35, -25, -5, 2, 7, 9].map((off, i) => ({ ...(i % 2 ? BACK : OUT), id: "run" + i,
+    startDate: DAY0 - 7 * DAY + off * DAY + 10 * H, endDate: DAY0 - 7 * DAY + off * DAY + (i % 2 ? 23 : 34) * H }));
+  device(RUN, byTitle);
+  ev(`home = {label:"Albany, New York",postal:"",lat:42.7,lon:-73.8};`);
+  d = await ev("scanCalendar()");
+  check("an alternating run invents no trip to the home airport",
+    !ev("trips").some(t => /New York/.test(t.place || "")), ev("trips"));
+  check("…and the trip ahead (+7) is not lost: added or asked about",
+    ev("trips").some(t => t.calId === "run4") || ev("candidates").some(c => c.calId === "run4"),
+    [ev("trips").map(t => t.calId), ev("candidates").map(c => c.calId)]);
+
+  // A flight already saved as a trip of its own is not another trip's return.
+  device([OUT, BACK], TRIAGE);
+  ev(`trips = [{id:"own",calId:"xx101",title:"t",start:"${isoOf(BACK.startDate)}",end:"${isoOf(BACK.endDate)}",
+       lat:35.7,lon:139.7,place:"Tokyo",type:"vacation",styles:["casual"],notifyDays:2,packed:[]}];`);
+  d = await ev("scanCalendar()");
+  check("a saved trip's own departure is never claimed as a return",
+    ev("trips").filter(t => t.calId === "xx101" || t.returnId === "xx101").length === 1, ev("trips"));
 
   // A trip under way, never scanned before it left: out in the past, home ahead.
   const AWAY_OUT = { ...OUT, id: "away-out", startDate: DAY0 - 10 * DAY, endDate: DAY0 - 9 * DAY };
@@ -267,8 +295,8 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
     !ev("trips").some(t => /New York/.test(t.place || "")), ev("trips"));
   check("…it is asked about instead",
     ev("candidates").some(c => c.calId === "home-again"), ev("candidates").map(c => c.calId));
-  check("…and the next trip out is not held back by it: Tokyo adds itself, whole",
-    ev("trips").some(t => t.calId === "xx100" && t.end === isoOf(BACK.endDate)), ev("trips"));
+  check("…and the next trip out is not held back by it: Tokyo is there, whole (asked — no saved anchor)",
+    ev("candidates").some(c => c.calId === "xx100" && c.end === isoOf(BACK.endDate)), ev("candidates"));
   check("a flight that may be somebody's way home is never remembered as dismissed",
     !ev("tripsDismissed").includes("xx101"), ev("tripsDismissed"));
 

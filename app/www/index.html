@@ -3848,17 +3848,19 @@ function isReturnLeg(out,back){
 /* Is `e` possibly somebody's way HOME rather than a new trip out?
    "Flew HND→JFK, now flying JFK→HND" is either a return followed by the next trip,
    or a trip under way and its flight home — and nothing in the text or the dates
-   says which (pre-push review, 2026-12-23). Only one thing does: whether that
-   earlier flight is itself explained as the RETURN of a still earlier one (or of a
-   saved trip). If it is, `e` starts a new trip. If not, the app does not guess
-   either way — the trip is asked about, which loses nothing and invents nothing.
-   One level deep on purpose: back-to-back trips are explained by the look-back,
-   and anything murkier is exactly what a question is for. */
+   says which (pre-push review, 2026-12-23). Reading the chain of earlier flights
+   does not settle it either: in an alternating run JFK→HND, HND→JFK, JFK→HND… each
+   flight's role depends on where the chain began, which may be before anything
+   read, or never entered at all — "explaining" a flight by the one before it
+   flipped a whole run and lost the real trip (second review). The one thing that
+   does settle it is a trip already saved: its recorded return IS a return. So an
+   earlier reversed flight that is a saved trip's return leaves `e` a new trip;
+   any other means ask — which loses nothing and invents nothing. Normal use
+   anchors itself: a trip is saved before it departs, so the next one is clear. */
 function wayHomeOrOut(e,events,taken){
   const win=TRIP_LEG_DAYS*DAY_MS;
-  const before=(x,y)=>x.startDate<y.startDate&&x.startDate>=y.startDate-win;
-  return (events||[]).some(p=>before(p,e)&&isReturnLeg(p,e)&&!taken.has(p.id)&&
-    !(events||[]).some(q=>before(q,p)&&isReturnLeg(q,p)));
+  return (events||[]).some(p=>p.startDate<e.startDate&&p.startDate>=e.startDate-win&&
+    isReturnLeg(p,e)&&!taken.has(p.id));
 }
 /* The search STOPS at the next departure on the same route: two JFK→HND trips a
    fortnight apart, the first with no return entered (or one landing at EWR), must
@@ -3951,7 +3953,11 @@ async function scanCalendar(){
   // than the look-back, the text can no longer say whose return that is, and a
   // finished trip's return would pair with the next departure (pre-push review).
   const taken=new Set(trips.map(t=>t.returnId).filter(Boolean));
-  for(const e of evs) if(have.has(e.id)){ const f=findReturnLeg(e,evs,taken); if(f) taken.add(f.id); }
+  // What pairing may not claim: any flight some trip already flies on, as its
+  // return OR as its own departure (second review: a saved HND→JFK trip was
+  // claimed as a new trip's return, and two trips shared one flight).
+  const claimed={has:id=>taken.has(id)||have.has(id)};
+  for(const e of evs) if(have.has(e.id)){ const f=findReturnLeg(e,evs,claimed); if(f) taken.add(f.id); }
 
   // Judge them instead of handing the user a list to sort out. Anything that is
   // clearly travel and clearly far becomes a trip on its own; anything clearly
@@ -3964,7 +3970,7 @@ async function scanCalendar(){
     if(pending.has(e.id)) continue;    // the return of a trip being asked about
     // Pairing looks FORWARD only, from a departure today or later. A flight
     // already flown cannot be shown to be the way out rather than the way home.
-    const back=e.startDate>=isoMs(today)?findReturnLeg(e,evs,taken):null;
+    const back=e.startDate>=isoMs(today)?findReturnLeg(e,evs,claimed):null;
     const c=toCandidate(e,back);
     if(!c||c.end<today||c.start>horizon) continue;
     let v=await triageCandidate(c);

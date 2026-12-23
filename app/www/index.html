@@ -3797,6 +3797,8 @@ const nightsBetween=(a,b)=>Math.round((isoMs(b)-isoMs(a))/DAY_MS);
    NOTE: the plugin's CalendarEvent exposes no recurrence rule, so we cannot filter
    recurring events explicitly. The overnight test already excludes the daily-standup
    case, and the user confirms every candidate anyway. */
+// The day a calendar entry ends (an all-day entry's end is the next midnight).
+function legEnd(ev){ return dayISO(ev.isAllDay?ev.endDate-1:ev.endDate); }
 function toCandidate(ev,back){
   if(!ev.startDate||!ev.endDate) return null;
   // With a return leg the trip runs until it lands: its END is the trip's end.
@@ -3992,13 +3994,15 @@ async function scanCalendar(){
       // Already paired: never search for a replacement, but follow the recorded
       // return if it was RESCHEDULED — an untouched automatic trip ends when that
       // flight now lands (review: a return moved 4 days left the trip short).
-      const f=evs.find(x=>x.id===t.returnId), c=f&&toCandidate(e,f);
-      if(t.auto&&c&&c.end!==t.end&&c.end>=t.start){ t.end=c.end; grew=true; }
+      // Dates come straight from the flights, NOT through toCandidate: its overnight
+      // gate made a same-day outbound keep a stale end forever (review).
+      const f=evs.find(x=>x.id===t.returnId), fe=f&&f.endDate?legEnd(f):null;
+      if(t.auto&&fe&&fe!==t.end&&fe>=t.start){ t.end=fe; grew=true; }
       // GONE from the calendar (cancelled, rebooked as a new entry): an untouched
       // automatic trip lets go of it, ends with its own flight again, and looks
       // for the return that is there now. One saved by hand keeps what the user set.
       if(!f&&t.auto){
-        delete t.returnId; const solo=toCandidate(e); if(solo) t.end=solo.end; grew=true;
+        delete t.returnId; t.end=legEnd(e); grew=true;
       }else continue;
     }
     const f=findReturnLeg(e,evs,claimed); if(!f) continue;
@@ -4007,6 +4011,13 @@ async function scanCalendar(){
     const c=toCandidate(e,f);
     if(t.auto&&c&&c.end>t.end) t.end=c.end;
   }
+  // An automatic trip that no longer spans a night (its return cancelled or moved
+  // to departure day, none other found) is no longer a trip: drop it, as a fresh
+  // same-day flight would never have become one. Not dismissed — a return booked
+  // later makes it a trip again. A trip the user saved by hand stays as they set it.
+  const before=trips.length;
+  trips=trips.filter(t=>!(t.auto&&have.has(t.calId)&&nightsBetween(t.start,t.end)<1));
+  if(trips.length!==before) grew=true;
 
   // Judge them instead of handing the user a list to sort out. Anything that is
   // clearly travel and clearly far becomes a trip on its own; anything clearly

@@ -581,6 +581,41 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("an automatic trip whose return vanished takes the rebooked one",
     ev("trips[0].returnId") === "rebooked" && ev("trips[0].end") === isoOf(REBOOKED.endDate), ev("trips[0]"));
 
+  console.log("\n--- 21. a same-day outbound follows its return, whatever it does ---");
+  const D3 = DAY0 + 3 * DAY;
+  const SD_OUT = { id: "sd1", calendarId: "c1", title: "XX5: New York (JFK) → Tokyo Haneda (HND)", location: "",
+    startDate: D3 + 8 * H, endDate: D3 + 10 * H };
+  const SD_BACK = { id: "sd2", calendarId: "c1", title: "XX6: Tokyo Haneda (HND) → New York (JFK)", location: "",
+    startDate: D3 + 3 * DAY + 17 * H, endDate: D3 + 3 * DAY + 20 * H };
+  device([SD_OUT, SD_BACK], TRIAGE);
+  d = await ev("scanCalendar()");
+  check("a same-day outbound with its return becomes a trip",
+    ev("trips.length") === 1 && ev("trips[0].end") === isoOf(SD_BACK.endDate), ev("trips"));
+  const SD_MOVED = { ...SD_BACK, startDate: SD_BACK.startDate + DAY, endDate: SD_BACK.endDate + DAY };
+  ev(`readAllowedEvents = async () => ${JSON.stringify([SD_OUT, SD_MOVED])};`);
+  d = await ev("scanCalendar()");
+  check("its return moved a day later: the trip follows",
+    ev("trips[0].end") === isoOf(SD_MOVED.endDate), ev("trips"));
+  const SD_SAMEDAY = { ...SD_BACK, startDate: D3 + 15 * H, endDate: D3 + 18 * H };
+  ev(`readAllowedEvents = async () => ${JSON.stringify([SD_OUT, SD_SAMEDAY])};`);
+  d = await ev("scanCalendar()");
+  check("its return moved to departure day: no night, the automatic trip goes",
+    ev("trips.length") === 0, ev("trips"));
+  device([SD_OUT, SD_BACK], TRIAGE);
+  d = await ev("scanCalendar()");
+  ev(`readAllowedEvents = async () => ${JSON.stringify([SD_OUT])};`);
+  d = await ev("scanCalendar()");
+  check("its return cancelled: no night left, so the automatic trip goes",
+    ev("trips.length") === 0, ev("trips"));
+  check("…and is not dismissed, so a new return can bring it back",
+    !ev("tripsDismissed").includes("sd1"), ev("tripsDismissed"));
+  device([OUT, BACK], TRIAGE);
+  d = await ev("scanCalendar()");
+  ev(`readAllowedEvents = async () => ${JSON.stringify([OUT])};`);
+  d = await ev("scanCalendar()");
+  check("an overnight outbound whose return vanished ends where its own flight lands",
+    ev("trips.length") === 1 && ev("trips[0].end") === isoOf(OUT.endDate), ev("trips"));
+
   console.log("\n--- 10. the picker offers each place once -----------------------");
   ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);
   const nyc = await ev(`geocodeMany("NYC")`);

@@ -207,8 +207,12 @@ async function pluginSignatureChecks() {
   check("it sends startDate/endDate, never from/to",
     typeof a.startDate === "number" && typeof a.endDate === "number" &&
     a.from === undefined && a.to === undefined, a);
-  check("and scans a TRIP_SCAN_DAYS-wide window",
-    Math.round((a.endDate - a.startDate) / 86400000) === ev("TRIP_SCAN_DAYS"), a);
+  // TRIP_SCAN_DAYS of candidates, plus a leg's width after (a late trip's return)
+  // and two before (a recent return's own outbound) (2026-12-23). Candidates
+  // themselves are still only the window.
+  check("and reads the TRIP_SCAN_DAYS window, a leg after and two legs before",
+    Math.round((a.endDate - a.startDate) / 86400000) === ev("TRIP_SCAN_DAYS") + 3 * ev("TRIP_LEG_DAYS") &&
+    Math.abs(a.startDate - (Date.now() - 2 * ev("TRIP_LEG_DAYS") * 86400000)) < 60000, a);
 }
 
 /* ── the calendar picker actually narrows what gets scanned ──
@@ -221,17 +225,20 @@ async function pluginSignatureChecks() {
    Two rules are pinned here, and the SHARED one is not a preference: a calendar
    somebody else shared with this account is never read, whatever the saved
    selection says (user rule, 2026-08-19). */
+// Local midnight today. Dated from NOW, not fixed: the scan drops a trip that is
+// already over by itself since 2026-12-23, and a fixed September date has passed.
+const DAY0 = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); })();
 const PICKER_EVENTS = [
   { id: "work-1", calendarId: "work", title: "Client visit", isAllDay: true,
     location: "Marriott Downtown Chicago",
-    startDate: Date.parse("2026-09-02T00:00"), endDate: Date.parse("2026-09-05T00:00") },
+    startDate: DAY0 + 10 * 86400000, endDate: DAY0 + 13 * 86400000 },
   { id: "hol-1", calendarId: "holidays", title: "Labor Day", isAllDay: true,
-    startDate: Date.parse("2026-09-07T00:00"), endDate: Date.parse("2026-09-09T00:00") },
+    startDate: DAY0 + 15 * 86400000, endDate: DAY0 + 17 * 86400000 },
   { id: "bday-1", calendarId: "birthdays", title: "Sam's birthday", isAllDay: true,
-    startDate: Date.parse("2026-09-10T00:00"), endDate: Date.parse("2026-09-12T00:00") },
+    startDate: DAY0 + 18 * 86400000, endDate: DAY0 + 20 * 86400000 },
   // Shared into this account by a partner. Nothing on it may ever be read.
   { id: "shared-1", calendarId: "partner", title: "Barcelona", isAllDay: true,
-    startDate: Date.parse("2026-09-14T00:00"), endDate: Date.parse("2026-09-18T00:00") },
+    startDate: DAY0 + 22 * 86400000, endDate: DAY0 + 26 * 86400000 },
 ];
 
 async function pickerChecks() {

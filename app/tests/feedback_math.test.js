@@ -78,12 +78,16 @@ check("fbRevert undoes fbApply exactly", Math.abs(ev("tempOffset") - 0.9) < 1e-9
 // (engine.apply_temp_offset, pinned in server/tests), and the phone dresses nobody.
 
 console.log("\n--- 7. re-tapping replaces, never stacks -------------------------");
-ev("tempOffset = 0; feedback = [];");
-ev(`document.querySelector('#fbRow button[data-r="2"]').click()`);
-ev(`document.querySelector('#fbRow button[data-r="-2"]').click()`);
 // clicks are async handlers; drain the microtask queue before asserting
 const drain = () => new Promise(r => setTimeout(r, 0));
 (async () => {
+  // After start-up, not during it: load() restores feedback and the offset from
+  // storage, and ratings tapped before it lands were overwritten whenever start-up
+  // grew by one more read (2026-12-23). appReady is the real signal.
+  await ev("appReady");
+  ev("tempOffset = 0; feedback = [];");
+  ev(`document.querySelector('#fbRow button[data-r="2"]').click()`);
+  ev(`document.querySelector('#fbRow button[data-r="-2"]').click()`);
   await drain(); await drain();
   check("changing your mind leaves ONE rating, not two", ev("feedback.length") === 1,
     ev("JSON.stringify(feedback)"));

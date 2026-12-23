@@ -17,6 +17,7 @@ caller validates (never prompt-hoped). Images are request-scoped locals only.
 
 import json
 import logging
+import re
 from typing import TYPE_CHECKING
 
 import httpx
@@ -409,6 +410,18 @@ def _known_places_block(known: list[dict] | None) -> str:
     )
 
 
+def _country(v: object) -> str | None:
+    """A country name fit to be a geocoder qualifier, or None.
+
+    Letters, spaces, dots, apostrophes and hyphens only: it ends up after a comma
+    in a query string, so a comma of its own would add a qualifier nobody asked for.
+    """
+    if not isinstance(v, str):
+        return None
+    c = v.strip()[:40]
+    return c if c and re.fullmatch(r"[^\W\d_][\w .'\-]*", c) and "_" not in c else None
+
+
 async def triage_event(title: str, location: str, nights: int,
                        start: str, end: str,
                        known: list[dict] | None = None) -> dict | None:
@@ -426,7 +439,7 @@ async def triage_event(title: str, location: str, nights: int,
     extracted city is geocoded afterwards, never the hotel string that the previous
     design would eventually have had to send. Nothing here is logged or stored.
 
-    Returns {isTrip, city|None, type, confidence, reason} or None on failure — the
+    Returns {isTrip, city|None, country|None, type, confidence, reason} or None on failure — the
     caller falls back to asking the user, which is the old behaviour.
     """
     prompt = (
@@ -442,9 +455,18 @@ async def triage_event(title: str, location: str, nights: int,
         "A hotel, an airport, a conference venue or a city far away means travel. "
         "A local restaurant, gym, clinic, school or office does NOT, however many "
         "days it spans. If unsure, say isTrip false and give low confidence.\n"
+        # A flight or train entry names where it LEAVES from in its location field
+        # and where it ARRIVES in its title ("New York (JFK) → Tokyo Haneda (HND)").
+        # The destination is the arrival, never the departure airport.
+        "For a flight or train, the destination is where it ARRIVES, not the "
+        "departure airport or station in the location field.\n"
         'Reply ONLY JSON: {"isTrip": true/false, '
         '"city": "the destination CITY name alone — never a hotel, venue, street '
         'or postcode; null if no city can be determined", '
+        # The country lets the phone tell Tokyo, Japan from the villages called
+        # Tokyo in Papua New Guinea and Nepal. Without it the phone sees a name
+        # that "means several far-apart places" and asks the user (2026-12-23).
+        '"country": "that city\'s country, in English; null if unknown", '
         f'"type": one of {list(TRIP_TYPES)}, '
         '"confidence": 0.0-1.0, "reason": "at most 8 words"}'
     )
@@ -461,6 +483,8 @@ async def triage_event(title: str, location: str, nights: int,
         # Cap the city hard: it is about to be sent to a PUBLIC geocoder, so it must
         # be a short place name and nothing else.
         "city": city[:60].strip() if city else None,
+        # Same cap and reason as the city: it rides along to the public geocoder.
+        "country": _country(out.get("country")) if city else None,
         "type": out.get("type") if out.get("type") in TRIP_TYPES else "vacation",
         "confidence": float(conf) if isinstance(conf, (int, float)) else 0.5,
         "reason": str(out.get("reason") or "")[:60],

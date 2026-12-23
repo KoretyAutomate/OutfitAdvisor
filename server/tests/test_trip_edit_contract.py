@@ -35,25 +35,38 @@ def _function(sig: str) -> str:
     return src[start:src.index("\n}", start)]
 
 
+def _reject_legs() -> str:
+    """Delete and Remove record both of a trip's flights through one helper
+    (2026-12-23): its departure, and its return when it has one."""
+    return _function("function rejectTripLegs(t)")
+
+
 def test_deleting_a_trip_dismisses_the_calendar_event_it_came_from():
     body = _handler("tsDel")
-    assert "tripsDismissed" in body, \
+    assert "rejectTripLegs(t)" in body, \
         "Delete no longer records the calendar event — the next scan re-adds the trip"
-    assert re.search(r"tripsDismissed\.push\(\s*t\.calId\s*\)", body), \
-        "the dismissed list must receive the trip's OWN calendar id"
+    legs = _reject_legs()
+    assert re.search(r"\[t\.calId,t\.returnId\]", legs), \
+        "the helper must record the trip's OWN calendar id, and its return's"
+    assert "tripsDismissed.push(id)" in legs and "tripsRejected.push(id)" in legs, \
+        "both the scan's list and the user's-rejection list must receive them"
 
 
 def test_the_scan_still_skips_what_delete_recorded():
     """The other half of the seam: dismissal only works if the scan honours it."""
     body = _function("async function scanCalendar()")
-    assert re.search(r"!tripsDismissed\.includes\(c\.calId\)", body), \
+    # e.id since 2026-12-23: the scan walks events (to pair return flights), and an
+    # event's id IS the candidate's calId (toCandidate).
+    skips = (r"tripsDismissed\.includes\((?:c\.calId|e\.id)\)\)\s*continue"
+             r"|!tripsDismissed\.includes\(c\.calId\)")
+    assert re.search(skips, body), \
         "the scan stopped filtering on tripsDismissed, so Delete cannot hold"
 
 
 def test_a_trip_with_no_calendar_event_is_not_pushed_as_undefined():
-    body = _handler("tsDel")
-    assert re.search(r"if\(t\.calId&&", body), \
-        "a trip without a calId must not put undefined in the dismissed list"
+    legs = _reject_legs()
+    assert re.search(r"\)\s*if\(id\)\{", legs), \
+        "a trip without a calId (or return) must not put undefined in the dismissed list"
 
 
 def test_editing_the_city_text_drops_the_coordinates_it_no_longer_names():

@@ -681,6 +681,15 @@
   <div class="sheet">
     <h3 id="tsTitle">Confirm trip</h3>
     <p class="note" id="tsWhen" style="margin-top:-6px"></p>
+    <!-- A calendar entry for a flight covers the flight, not the stay. When the
+         return leg could not be found the user says how long they are away here,
+         rather than packing two days of clothes for a week (2026-12-23). -->
+    <div class="frow">
+      <label class="lbl" style="flex:1">Days of clothes</label>
+      <div class="stepper">
+        <button id="tsDayMinus">−</button><b id="tsNDays">1</b><button id="tsDayPlus">+</button>
+      </div>
+    </div>
 
     <label class="lbl">Where are you going?</label>
     <div class="row">
@@ -1989,7 +1998,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.66";
+const WEB_BUILD="1.67";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -3568,9 +3577,84 @@ async function setHomeFromHere(){
   }
 }
 
+/* The model's country, as a qualifier the geocoder's own region fields can match.
+   Open-Meteo reports "United States"/"US" and "United Kingdom"/"GB"; the model
+   says "USA" and "UK" as often as not, and an unmatched qualifier would only cost
+   the second, bare lookup — but that is the lookup that finds Tokyo in Nepal. */
+const GEO_COUNTRY_ALIAS={"usa":"United States","us":"United States","u.s.":"United States",
+  "u.s.a.":"United States","united states of america":"United States","america":"United States",
+  "uk":"United Kingdom","u.k.":"United Kingdom","great britain":"United Kingdom","britain":"United Kingdom"};
+function geoCountryName(c){
+  const v=String(c||"").replace(/[,`\r\n]/g," ").trim().slice(0,40);
+  if(!v||(v.match(/\p{L}/gu)||[]).length<2) return "";
+  return GEO_COUNTRY_ALIAS[v.toLowerCase()]||v;
+}
+/* Place the city the model named, with every unattended-path gate applied.
+   "Tokyo" alone names Tokyo, Japan AND villages in Papua New Guinea and Nepal, so
+   the ambiguity gate below sent every Tokyo flight back to the user to confirm by
+   hand (2026-12-23). The model knows which Tokyo it meant, so it is asked for the
+   country and it is enforced as a qualifier by the strict name test.
+   A country the model STATED is never dropped: if "Cambridge, United Kingdom"
+   finds no such place, retrying the bare name would accept Cambridge,
+   Massachusetts — the wrong destination this gate exists to refuse. It asks
+   instead. Only a model that named no country gets the bare-name lookup.
+   Returns {g, asked} or {why}. */
+async function placeTriaged(city,country){
+  const cq=geoCountryName(country);
+  let fail={why:`couldn't place "${city}"`};
+  for(const asked of cq?[`${city}, ${cq}`]:[city]){
+    let g;
+    try{ g=await geocode(asked); }catch(e){ continue; }
+    // The Kazakhstan gate. A fuzzy geocode answers a name nobody asked about, and
+    // the distance test then PASSES precisely because the answer is far away — the
+    // wronger the hit, the more certainly it becomes a trip. If the place we got
+    // back is not the place we asked about, we have not placed it, and an unplaced
+    // candidate is asked about rather than invented.
+    // The WHOLE name is compared, qualifier included: the model is asked for a bare
+    // city and does not always give one, and "Cambridge, UK" answered with Cambridge,
+    // Massachusetts is a wrong destination 5,000 km out that a city-only test waves
+    // through.
+    // geoPlaceEXACT, not geoPlaceMatches: nobody is looking at this answer, so the
+    // name that comes back has to be the name that was asked for. The loose test
+    // lets a name grow by whole words, which is right when a human is reading the
+    // result and wrong here — "Frankfurt" would accept "Frankfurt (Oder)" and
+    // "York" would accept "York New Salem", each of them the Petropavl failure with
+    // a plausible-looking name on it.
+    // Deliberately does not name what came back, for the same reason the picker
+    // does not: quoting "Petropavl, North Kazakhstan" reads as a suggestion.
+    if(!geoPlaceExact(asked,g)) continue;
+    // AMBIGUITY IS NOT A DECISION. Several real places carry this exact name and
+    // they are far apart — Princeton NJ and Princeton IN are 1,130 km apart, and
+    // nothing in a bare "Princeton" says which the event means. Choosing the nearest
+    // would silently cancel a genuine trip to the distant one; choosing the biggest
+    // is how the Kazakhstan trips got invented. Both answers are wrong a fair share
+    // of the time, so neither is taken unattended: one confirmation tap, the same
+    // price this app pays everywhere else it cannot be sure.
+    const alts=g.alts||[];
+    if(alts.length>1&&alts.some(a=>haversineKm(alts[0].lat,alts[0].lon,a.lat,a.lon)>=TRIP_MIN_KM)){
+      fail={why:`"${asked}" names ${alts.length} different places`}; continue;
+    }
+    return {g,asked};
+  }
+  return fail;
+}
+
 /* Judge one candidate: ask the DGX what it is, geocode only the CITY it returns,
    and measure. Returns {decision, ...} — never throws, because a triage failure
    must degrade to asking the user, not to losing the candidate. */
+/* What the model already said about an entry it could not settle alone. A
+   question that comes back to the user still carries the answer so far, so the
+   confirm sheet opens on it instead of on a blank form (user, 2026-12-23: "it
+   should read the location, title, and classify what the trip is already").
+   Never coordinates: nothing here was placed unattended, and the sheet looks the
+   name up only once the user has said it is a trip. */
+const guessType=t=>t&&(t.type==="business"||t.type==="vacation")?t.type:"";
+function guessOf(t){
+  const city=String(t.city||"").trim();
+  const country=geoCountryName(t.country);
+  return {type:guessType(t), ...(city?{city:country?`${city}, ${country}`:city}:{})};
+}
+
 async function triageCandidate(c){
   if(!home) return {decision:"ask", why:"no home area set"};
   /* A code the user has TAUGHT us is not a question. Answered here, before the
@@ -3632,7 +3716,7 @@ async function triageCandidate(c){
   // not a city name. Demanding one anyway throws away the answer already in hand
   // and sends the user back to confirming by hand — the thing this table exists to
   // stop. Raised by the pre-push reviewer, 2026-08-24.
-  if(!kp&&!t.city) return {decision:"ask", why:"no city could be determined"};
+  if(!kp&&!t.city) return {decision:"ask", why:"no city could be determined", guess:{type:guessType(t)}};
   /* Whether the taught code is THIS event's destination.
      A location field can name where you set OFF from, not where you are going:
      "Flight to London" with location PPK is a real trip, and treating the code as
@@ -3655,12 +3739,12 @@ async function triageCandidate(c){
   // server defaults a missing or unparseable confidence to 0.5, so an answer that
   // does not state one lands here too, deliberately.
   if(!(t.confidence>=TRIAGE_MIN_CONF))
-    return {decision:"ask", why:`not sure this is travel (${Math.round((t.confidence||0)*100)}%)`};
+    return {decision:"ask", why:`not sure this is travel (${Math.round((t.confidence||0)*100)}%)`, guess:guessOf(t)};
   // The LLM writes this string and a PUBLIC geocoder is about to be asked it, so
   // it has to look like a place name before either happens. Any script counts —
   // the test is "two letters", not "two Latin letters".
   if(!kpIsDestination&&(String(t.city).match(/\p{L}/gu)||[]).length<2)
-    return {decision:"ask", why:`"${t.city}" isn't a place name`};
+    return {decision:"ask", why:`"${t.city}" isn't a place name`, guess:{type:guessType(t)}};
   let g;
   if(kpIsDestination){
     // Known: nothing is geocoded, and none of the name-matching guards below can
@@ -3668,38 +3752,10 @@ async function triageCandidate(c){
     g={lat:kp.lat, lon:kp.lon, tz:kp.tz||"", place:kp.place, regions:[], alts:[]};
     t={...t, city:kp.city};
   }else{
-    try{ g=await geocode(t.city); }catch(e){ return {decision:"ask", why:`couldn't place "${t.city}"`}; }
+    const placed=await placeTriaged(t.city,t.country);
+    if(!placed.g) return {decision:"ask", why:placed.why, guess:guessOf(t)};
+    g=placed.g;
   }
-  // The Kazakhstan gate. A fuzzy geocode answers a name nobody asked about, and
-  // the distance test then PASSES precisely because the answer is far away — the
-  // wronger the hit, the more certainly it becomes a trip. If the place we got
-  // back is not the place we asked about, we have not placed it, and an unplaced
-  // candidate is asked about rather than invented.
-  // The WHOLE name is compared, qualifier included: the model is asked for a bare
-  // city and does not always give one, and "Cambridge, UK" answered with Cambridge,
-  // Massachusetts is a wrong destination 5,000 km out that a city-only test waves
-  // through.
-  // geoPlaceEXACT, not geoPlaceMatches: nobody is looking at this answer, so the
-  // name that comes back has to be the name that was asked for. The loose test
-  // lets a name grow by whole words, which is right when a human is reading the
-  // result and wrong here — "Frankfurt" would accept "Frankfurt (Oder)" and
-  // "York" would accept "York New Salem", each of them the Petropavl failure with
-  // a plausible-looking name on it.
-  if(!kpIsDestination&&!geoPlaceExact(t.city,g))
-    // Deliberately does not name what came back, for the same reason the picker
-    // does not: quoting "Petropavl, North Kazakhstan" reads as a suggestion, and
-    // this string is one screen away from being shown at any time.
-    return {decision:"ask", why:`couldn't place "${t.city}"`};
-  // AMBIGUITY IS NOT A DECISION. Several real places carry this exact name and
-  // they are far apart — Princeton NJ and Princeton IN are 1,130 km apart, and
-  // nothing in a bare "Princeton" says which the event means. Choosing the nearest
-  // would silently cancel a genuine trip to the distant one; choosing the biggest
-  // is how the Kazakhstan trips got invented. Both answers are wrong a fair share
-  // of the time, so neither is taken unattended: one confirmation tap, the same
-  // price this app pays everywhere else it cannot be sure.
-  const alts=kpIsDestination?[]:(g.alts||[]);
-  if(alts.length>1&&alts.some(a=>haversineKm(alts[0].lat,alts[0].lon,a.lat,a.lon)>=TRIP_MIN_KM))
-    return {decision:"ask", why:`"${t.city}" names ${alts.length} different places`};
   const km=haversineKm(home.lat,home.lon,g.lat,g.lon);
   if(km<TRIP_MIN_KM) return {decision:"skip", why:`${Math.round(km)} km from home`};
   if(c.nights<1)     return {decision:"skip", why:"no overnight"};
@@ -3718,7 +3774,13 @@ async function triageCandidate(c){
    names; only its coordinates and the dates reach the weather service. */
 let trips=[];            // {id,calId,title,start,end,lat,lon,place,type,styles[],
                          //  notifyDays,laundryBefore,packed:[{id,qty}],armedAt}
-let tripsDismissed=[];   // calendar event ids the user said are NOT trips
+let tripsDismissed=[];   // calendar event ids never to judge as a trip again
+/* The ones the USER rejected — "Not a trip", Remove, Delete — as opposed to the
+   scan's own skips, which share tripsDismissed. Pairing honours only these: a
+   flight the scan skipped as "a trip to home" may well be somebody's return, and
+   one v1.66 skipped before pairing existed certainly may (pre-push review,
+   2026-12-23). Empty on upgrade, so every older entry counts as a skip. */
+let tripsRejected=[];
 let candidates=[];       // scanned, unconfirmed
 const TRIP_SCAN_DAYS=90, TRIP_KEEP_DAYS=30;
 
@@ -3735,14 +3797,113 @@ const nightsBetween=(a,b)=>Math.round((isoMs(b)-isoMs(a))/DAY_MS);
    NOTE: the plugin's CalendarEvent exposes no recurrence rule, so we cannot filter
    recurring events explicitly. The overnight test already excludes the daily-standup
    case, and the user confirms every candidate anyway. */
-function toCandidate(ev){
+// The day a calendar entry ends (an all-day entry's end is the next midnight).
+function legEnd(ev){ return dayISO(ev.isAllDay?ev.endDate-1:ev.endDate); }
+function toCandidate(ev,back){
   if(!ev.startDate||!ev.endDate) return null;
+  // With a return leg the trip runs until it lands: its END is the trip's end.
+  const last=back&&back.endDate?back:ev;
   const start=dayISO(ev.startDate);
-  const end=dayISO(ev.isAllDay?ev.endDate-1:ev.endDate);
+  const end=dayISO(last.isAllDay?last.endDate-1:last.endDate);
   const nights=nightsBetween(start,end);
   if(nights<1||nights>30) return null;
+  // soloEnd: where the trip ends if the paired return turns out not to be its own
+  // (taken by another trip before the user confirms this one).
+  const soloEnd=dayISO(ev.isAllDay?ev.endDate-1:ev.endDate);
   return {calId:ev.id,title:ev.title||"(untitled)",start,end,nights,
-          hint:(ev.location||"").trim()};
+          hint:(ev.location||"").trim(),...(back?{returnId:back.id,soloEnd}:{})};
+}
+
+/* ── outbound + return: one trip ──
+   A flight is entered as the FLIGHT. "XX100: New York (JFK) → Tokyo Haneda (HND)"
+   covers departure day and arrival day, and the trip home is a second entry,
+   "XX101: Tokyo Haneda (HND) → New York (JFK)" — which, flying east to west, lands
+   the same day it leaves, spans no night, and so was never even read. Packing was
+   sized to the outbound alone: two days of clothes for a three-day trip
+   (user, 2026-12-23).
+
+   The pairing is done HERE, on the phone, from the entries' own text, so the
+   return leg's title goes nowhere new. Two entries are one trip when the later one
+   flies the earlier one's route BACKWARDS — JFK→HND, then HND→JFK. Backwards is
+   the test that matters: a commuter flying EWR→ORD every Monday has the same codes
+   in next Monday's entry, and that is two trips out, not one there and back.
+   Anything that does not pair stays exactly as it was. */
+const TRIP_LEG_DAYS=30;
+/* {from, to}: the codes either side of the arrow — the LAST code before it and the
+   FIRST after, so an airline written as letters ("ANA NH109: JFK → HND", "JAL")
+   is not mistaken for an airport. With no arrow, exactly two bracketed codes,
+   "Newark (EWR) … Tokyo Haneda (HND)", in that order. Anything else is not a
+   route, and does not pair. The location field is not read: it names one end at
+   most, and that is already in the title. */
+const LEG_ARROW=/\s*(?:→|->|➔|➝|⟶|=>|—>|–>|✈)\s*/;
+function legRoute(ev){
+  // NFKC first: a Japanese calendar writes "ニューヨーク（JFK）から東京（HND）" or
+  // "ＪＦＫ→ＨＮＤ", and full-width brackets and letters matched nothing (review).
+  const title=String((ev&&ev.title)||"").normalize("NFKC"), code=/\b[A-Z]{3}\b/g;
+  const parts=title.split(LEG_ARROW);
+  if(parts.length===2){
+    const from=(parts[0].match(code)||[]).pop(), to=(parts[1].match(code)||[])[0];
+    return from&&to&&from!==to?{from,to}:null;
+  }
+  const br=[...title.matchAll(/\(([A-Z]{3})\)/g)].map(m=>m[1]);
+  return br.length===2&&br[0]!==br[1]?{from:br[0],to:br[1]}:null;
+}
+function isReturnLeg(out,back){
+  const a=legRoute(out), b=legRoute(back);
+  return !!(a&&b&&a.from===b.to&&a.to===b.from);
+}
+/* The return leg of `e` among `events`, or null. Only a pair that still makes a
+   trip of at most 30 nights counts: one that would be too long is not a pair, so
+   the outbound is judged on its own as it always was instead of vanishing with it. */
+/* Is `e` possibly somebody's way HOME rather than a new trip out?
+   "Flew HND→JFK, now flying JFK→HND" is either a return followed by the next trip,
+   or a trip under way and its flight home — and nothing in the text or the dates
+   says which (pre-push review, 2026-12-23). Reading the chain of earlier flights
+   does not settle it either: in an alternating run JFK→HND, HND→JFK, JFK→HND… each
+   flight's role depends on where the chain began, which may be before anything
+   read, or never entered at all — "explaining" a flight by the one before it
+   flipped a whole run and lost the real trip (second review). The one thing that
+   does settle it is a trip already saved: its recorded return IS a return. So an
+   earlier reversed flight that is a saved trip's return leaves `e` a new trip;
+   any other means ask — which loses nothing and invents nothing. Normal use
+   anchors itself: a trip is saved before it departs, so the next one is clear.
+   KNOWN LIMITATION, ACCEPTED BY THE OWNER (2026-12-23): with NO earlier flight at
+   all — the way out was never entered — a flight home followed within 30 days by
+   a departure on the reversed route reads as a way out, and from a home >100 km
+   from that airport the pair can become an invented trip that consumes the real
+   departure. The calendar text cannot say which end of a route is home; the fix
+   (an offline airport-location table, to compare each end with home) was offered
+   and declined for now. Asking whenever no earlier flight exists would send every
+   first trip back to the user, which is the effort this change exists to remove. */
+function wayHomeOrOut(e,events,taken){
+  const win=TRIP_LEG_DAYS*DAY_MS;
+  // A flight the user rejected (cancelled, left in the calendar) is no evidence of
+  // anything. An automatic skip still is: it may be a real flight home.
+  return (events||[]).some(p=>p.startDate<e.startDate&&p.startDate>=e.startDate-win&&
+    isReturnLeg(p,e)&&!taken.has(p.id)&&!tripsRejected.includes(p.id));
+}
+/* The search STOPS at the next departure on the same route: two JFK→HND trips a
+   fortnight apart, the first with no return entered (or one landing at EWR), must
+   not hand the first the SECOND trip's return — that spans the days at home and
+   leaves the second trip two days of clothes (pre-push review, 2026-12-23). */
+function findReturnLeg(e,events,taken){
+  const out=legRoute(e); if(!out) return null;
+  const later=(events||[]).filter(f=>f!==e&&f.startDate>e.startDate&&
+    f.startDate<=e.endDate+TRIP_LEG_DAYS*DAY_MS).sort((a,b)=>a.startDate-b.startDate);
+  for(const f of later){
+    // A flight the user said is "Not a trip" — a cancelled return, a duplicate
+    // departure left in the calendar — neither stretches a trip nor stops the
+    // search for its real return.
+    if(tripsRejected.includes(f.id)) continue;
+    const r=legRoute(f);
+    if(r&&r.from===out.from&&r.to===out.to) return null;
+    // The FIRST flight back ends the journey, whatever it makes of it: a same-day
+    // return (no night away), one already another trip's, or one too far out to
+    // be a trip. Searching past it borrowed a later journey's return — Monday
+    // JFK→BOS→JFK took Friday's BOS→JFK and became a five-day trip (review).
+    if(isReturnLeg(e,f)) return !taken.has(f.id)&&toCandidate(e,f)?f:null;
+  }
+  return null;
 }
 
 /* The calendars they ticked, as a set of ids — the one allow-list the trip scan and
@@ -3783,7 +3944,9 @@ async function readAllowedEvents(from,to){
   const {result}=await Cal.listEventsInRange({startDate:from,endDate:to});
   // The plugin returns every calendar's events, so this positive allow-list is
   // what keeps a shared calendar — and birthdays, and holiday feeds — out.
-  return (result||[]).filter(e=>allow.has(String(e.calendarId)));
+  // Which calendars were READ goes with the events: a flight that is missing from a
+  // calendar not read was not cancelled, only not looked at (review).
+  return Object.assign((result||[]).filter(e=>allow.has(String(e.calendarId))),{calendars:allow});
 }
 /* Every OCCURRENCE in the ticked calendars (OutfitAlarm.listInstances, native): a weekly
    series begun months ago is in it, which the plugin's Events query misses, and only
@@ -3797,33 +3960,123 @@ async function readAllowedInstances(from,to){
 }
 
 async function scanCalendar(){
-  const from=Date.now(), to=from+TRIP_SCAN_DAYS*DAY_MS;
-  const events=await readAllowedEvents(from,to);
+  // Read past the window both ways: the return of a trip departing on day 89 is
+  // after it. Before it, TWO legs' width: a return in the last 30 days belongs to
+  // a trip of at most 30 nights, so its outbound is in what is read, and the
+  // return is then known to be a return rather than the start of a trip.
+  // Only the window itself yields candidates.
+  const now=Date.now();
+  const readFrom=now-2*TRIP_LEG_DAYS*DAY_MS, readTo=now+(TRIP_SCAN_DAYS+TRIP_LEG_DAYS)*DAY_MS;
+  const events=await readAllowedEvents(readFrom,readTo);
+  // A saved return is known to be GONE only if its own calendar and its date were
+  // both in what was just read. A calendar unticked in the picker, or a return
+  // beyond the range, is unknown — and unknown keeps the trip as it is (review: an
+  // unticked calendar shortened a trip, and deleted a same-day one with its packing).
+  const readCals=events.calendars||new Set();
+  const goneForSure=t=>!!t.returnCal&&readCals.has(t.returnCal)&&
+    t.end>=dayISO(readFrom)&&t.end<=dayISO(readTo);
+  const today=todayISO(), horizon=dayISO(now+TRIP_SCAN_DAYS*DAY_MS);
+  const evs=events.filter(e=>e&&e.startDate&&e.endDate).sort((a,b)=>a.startDate-b.startDate);
   const have=new Set(trips.map(t=>t.calId));
-  candidates=events.map(toCandidate).filter(Boolean)
-    .filter(c=>!have.has(c.calId)&&!tripsDismissed.includes(c.calId))
-    .sort((a,b)=>a.start<b.start?-1:1);
+  /* A return leg is USED UP only by a trip that has been settled — one already
+     saved, or one this scan adds. Never on the strength of the text alone: a
+     return whose outbound is older than the look-back reads exactly like the
+     outbound of the NEXT trip (HND→JFK, then JFK→HND), and consuming on sight let
+     it swallow that next departure (pre-push review, 2026-12-23). Judged on its own,
+     it is a "trip" to home — under 100 km, skipped — and the next one is untouched. */
+  // Seeded from the return ids saved ON the trips: once a trip's outbound is older
+  // than the look-back, the text can no longer say whose return that is, and a
+  // finished trip's return would pair with the next departure (pre-push review).
+  const taken=new Set(trips.map(t=>t.returnId).filter(Boolean));
+  // What pairing may not claim: any flight some trip already flies on, as its
+  // return OR as its own departure (second review: a saved HND→JFK trip was
+  // claimed as a new trip's return, and two trips shared one flight).
+  const claimed={has:id=>taken.has(id)||have.has(id)};
+  // A return that reached the calendar AFTER its trip was saved: an automatic trip
+  // nobody has touched takes it, dates and all. One the user saved by hand keeps
+  // the dates they chose (pre-push review, 2026-12-23).
+  let grew=false;
+  for(const e of evs) if(have.has(e.id)){
+    // A trip that already has its return has nothing to look for: searching again
+    // would claim, and hide, some later flight that belongs to no trip at all.
+    const t=trips.find(x=>x.calId===e.id); if(!t) continue;
+    if(t.returnId){
+      // Already paired: never search for a replacement, but follow the recorded
+      // return if it was RESCHEDULED — an untouched automatic trip ends when that
+      // flight now lands (review: a return moved 4 days left the trip short).
+      // Dates come straight from the flights, NOT through toCandidate: its overnight
+      // gate made a same-day outbound keep a stale end forever (review).
+      const f=evs.find(x=>x.id===t.returnId), fe=f&&f.endDate?legEnd(f):null;
+      // Never past 30 nights: the packing list refuses a longer trip, so a return
+      // moved that far is not followed and the trip keeps its last usable dates (review).
+      if(t.auto&&fe&&fe!==t.end&&fe>=t.start&&nightsBetween(t.start,fe)<=30){ t.end=fe; grew=true; }
+      // GONE from the calendar (cancelled, rebooked as a new entry): an untouched
+      // automatic trip lets go of it, ends with its own flight again, and looks
+      // for the return that is there now. One saved by hand keeps what the user set.
+      if(!f&&t.auto&&goneForSure(t)){
+        delete t.returnId; delete t.returnCal; t.end=legEnd(e); grew=true;
+      }else continue;
+    }
+    const f=findReturnLeg(e,evs,claimed); if(!f) continue;
+    // Recorded either way, so the claim is never invisible; only the dates differ.
+    taken.add(f.id); t.returnId=f.id; t.returnCal=String(f.calendarId); grew=true;
+    const c=toCandidate(e,f);
+    if(t.auto&&c&&c.end>t.end) t.end=c.end;
+  }
+  // An automatic trip that no longer spans a night (its return cancelled or moved
+  // to departure day, none other found) is no longer a trip: drop it, as a fresh
+  // same-day flight would never have become one. Not dismissed — a return booked
+  // later makes it a trip again. A trip the user saved by hand stays as they set it.
+  const before=trips.length;
+  trips=trips.filter(t=>!(t.auto&&have.has(t.calId)&&nightsBetween(t.start,t.end)<1));
+  if(trips.length!==before) grew=true;
 
   // Judge them instead of handing the user a list to sort out. Anything that is
   // clearly travel and clearly far becomes a trip on its own; anything clearly
   // local is dismissed silently; only the genuinely ambiguous ones are still
   // shown, which is what the confirm step was actually for.
   const decided={added:0, skipped:0, asked:0};
-  const still=[];
-  for(const c of candidates){
-    const v=await triageCandidate(c);
+  const still=[], pending=new Set();
+  for(const e of evs){
+    if(have.has(e.id)||taken.has(e.id)||tripsDismissed.includes(e.id)) continue;
+    if(pending.has(e.id)) continue;    // the return of a trip being asked about
+    // Pairing looks FORWARD only, from a departure today or later. A flight
+    // already flown cannot be shown to be the way out rather than the way home.
+    const back=e.startDate>=isoMs(today)?findReturnLeg(e,evs,claimed):null;
+    const c=toCandidate(e,back);
+    if(!c||c.end<today||c.start>horizon) continue;
+    let v=await triageCandidate(c);
+    // Unclear which way it flies: ask, and hold nothing back — if this is really
+    // a flight home, the "return" it was paired with is the next trip out. Judged
+    // whatever the triage said: an entry asked about for another reason (no home,
+    // advisor offline, low confidence) must not hold that next trip back either.
+    const unclear=wayHomeOrOut(e,evs,taken);
+    if(unclear&&v.decision==="trip")
+      v={decision:"ask", why:"the flight before it flew this route the other way — is this the way out?",
+         guess:{type:v.type==="business"?"business":"vacation",city:v.city}};
     if(v.decision==="trip"){
       trips.push({id:"trp-"+uuid(),calId:c.calId,title:c.title,start:c.start,end:c.end,
         lat:v.lat,lon:v.lon,tz:v.tz||"",place:v.place||v.city,type:v.type,
         styles:v.type==="business"?["smart","casual"]:["casual"],
-        notifyDays:2,laundryBefore:false,packed:[],auto:true,km:v.km});
+        notifyDays:2,laundryBefore:false,packed:[],auto:true,km:v.km,
+        ...(back?{returnId:back.id,returnCal:String(back.calendarId)}:{})});
+      if(back) taken.add(back.id);
       decided.added++;
     }else if(v.decision==="skip"){
-      tripsDismissed.push(c.calId); decided.skipped++;
-    }else{ still.push(c); decided.asked++; }
+      // A flight that reverses an earlier one may be some trip's way home, judged
+      // "a trip to home" here. It is skipped this scan only, not remembered: once
+      // its trip is settled it is that trip's return, and a stored skip of a
+      // return is only clutter. (Pairing reads tripsRejected, never this list.)
+      if(!evs.some(p=>p.startDate<e.startDate&&isReturnLeg(p,e))) tripsDismissed.push(c.calId);
+      decided.skipped++;
+    }else{
+      // Its return rides with it: shown once, on this card, never as a trip of its own.
+      if(back&&!unclear) pending.add(back.id);
+      still.push({...c, why:v.why||"", guess:v.guess||{}, ...(unclear?{unclear:true}:{})}); decided.asked++;
+    }
   }
   candidates=still;
-  if(decided.added||decided.skipped) await saveTrips();
+  if(decided.added||decided.skipped||grew) await saveTrips();
   renderTrips();
   return decided;
 }
@@ -3872,9 +4125,15 @@ async function geocodeMany(city){
   // Jersey, and a sole result would be auto-picked. Anything that fails the
   // qualifier is kept, but ranked below everything that passes — never dropped, so
   // a qualifier the region table cannot match still leaves something to choose.
-  const hit=uniq.filter(x=>geoPlaceMatches(city,x));
-  const miss=uniq.filter(x=>!geoPlaceMatches(city,x));
-  const ranked=geoNearestFirst(hit).concat(geoNearestFirst(miss));
+  // The SAME name ranks above one that merely starts with it, as geocode() tiers
+  // them: asked "Tokyo, Japan", nearest-first put Tōkyō Zan, a mountain in
+  // Niigata, above Tokyo itself (2026-12-23).
+  const exact=uniq.filter(x=>geoPlaceExact(city,x));
+  const hit=uniq.filter(x=>!geoPlaceExact(city,x)&&geoPlaceMatches(city,x));
+  // Disjoint from `exact`: the alias table lets "NYC" be exactly New York while
+  // the loose test says no, and one place would otherwise be offered twice.
+  const miss=uniq.filter(x=>!geoPlaceExact(city,x)&&!geoPlaceMatches(city,x));
+  const ranked=geoNearestFirst(exact).concat(geoNearestFirst(hit),geoNearestFirst(miss));
   return (home&&home.lat!=null)
     ? ranked.map(g=>({...g,km:Math.round(haversineKm(home.lat,home.lon,g.lat,g.lon))}))
     : ranked;
@@ -3944,6 +4203,7 @@ async function saveTrips(){
   await prefSet("oa.trips",JSON.stringify(trips));
   savePushPayload();           // on a trip the push must dress from the suitcase
   await prefSet("oa.tripsDismissed",JSON.stringify(tripsDismissed.slice(-100)));
+  await prefSet("oa.tripsRejected",JSON.stringify(tripsRejected.slice(-100)));
   renderTrips();
 }
 
@@ -4701,6 +4961,9 @@ function renderTrips(){
         <b>${esc(c.title)}</b><span class="note" style="margin:0">${esc(fmtRange(c.start,c.end))}</span>
       </div>
       ${c.hint?`<div class="note" style="margin:2px 0 0">${esc(c.hint)}</div>`:""}
+      ${c.guess&&(c.guess.city||c.guess.type)?`<div class="note" style="margin:4px 0 0">`+
+        `${[c.guess.city,c.guess.type].filter(Boolean).map(esc).join(" · ")} · ${c.nights+1} days`+
+        `${c.why?` — <span style="color:var(--muted)">asking because ${esc(c.why)}</span>`:""}</div>`:""}
       <div class="row" style="margin-top:8px">
         <button class="primary" data-conf="${esc(c.calId)}">It's a trip →</button>
         <button class="ghost" data-dis="${esc(c.calId)}">Not a trip</button>
@@ -4708,8 +4971,31 @@ function renderTrips(){
     </div>`).join(""):"";
 }
 
+/* Removing a trip is the user's no to BOTH its flights. Recording only the way
+   out left the way home unowned, and the next scan paired it with a later
+   departure — a trip to the home airport, and the real trip lost (review). */
+function rejectTripLegs(t){
+  for(const id of [t.calId,t.returnId]) if(id){
+    if(!tripsDismissed.includes(id)) tripsDismissed.push(id);
+    if(!tripsRejected.includes(id)) tripsRejected.push(id);
+  }
+}
+/* May this entry NOT be this trip's return? Another saved trip flies on it, or the
+   user said it is "Not a trip". */
+const returnClaimed=(id,selfId)=>tripsRejected.includes(id)||
+  trips.some(t=>t.id!==selfId&&(t.calId===id||t.returnId===id));
+
 /* ── trip confirm sheet ── */
 let tsheet=null; // {trip, isNew, matches[]}
+/* ISO date n calendar days on. Through the Date constructor, not +n*DAY_MS: on the
+   night the clocks go back a day is 25 hours, and midnight plus 24 h is still the
+   same date. */
+const isoAdd=(s,n)=>{const [y,m,d]=s.split("-").map(Number);return dayISO(new Date(y,m-1,d+n).getTime());};
+function paintTripWhen(){
+  const t=tsheet.trip, n=nightsBetween(t.start,t.end)+1;
+  $("tsWhen").textContent=`${fmtRange(t.start,t.end)} · ${n} day${n>1?"s":""}`;
+  $("tsNDays").textContent=n;
+}
 function paintTripSegs(){
   [...$("tsType").children].forEach(b=>b.classList.toggle("on",b.dataset.t===tsheet.trip.type));
   [...$("tsStyles").children].forEach(b=>b.classList.toggle("on",tsheet.trip.styles.includes(b.dataset.s)));
@@ -4719,7 +5005,7 @@ function paintTripSegs(){
 function openTripSheet(trip,isNew,hint){
   tsheet={trip:{...trip,styles:[...(trip.styles||["casual"])]},isNew,matches:[],geo:null};
   $("tsTitle").textContent=isNew?"Confirm trip":"Edit trip";
-  $("tsWhen").textContent=`${fmtRange(trip.start,trip.end)} · ${nightsBetween(trip.start,trip.end)+1} days`;
+  paintTripWhen();
   $("tsCity").value=trip.place?trip.place.split(",")[0]:"";
   // what the city box currently NAMES — see syncCityToGeo
   tsheet.geo=(trip.place&&trip.lat!=null&&trip.lon!=null)
@@ -4741,7 +5027,13 @@ async function findCity(){
   if(!c){ $("tsErr").textContent="Type a city first."; return; }
   $("tsErr").textContent=""; $("tsMatches").innerHTML='<span class="spin"></span>';
   let m=[];
+  const sheet=tsheet;
   try{ m=await geocodeMany(c); }catch(e){ }
+  // The answer is for THIS sheet and THIS text. The lookup now also starts by
+  // itself when a candidate opens, so the user can be typing over it while it
+  // runs — and a lone match auto-picked under the new text stored one city's
+  // coordinates under another's name (pre-push review, 2026-12-23).
+  if(tsheet!==sheet||$("tsCity").value.trim()!==c) return;
   tsheet.matches=m;
   if(!m.length){
     $("tsMatches").innerHTML="";
@@ -6648,7 +6940,10 @@ async function load(){
     lastWash=lw&&Number.isFinite(lw.at)&&Array.isArray(lw.wears)&&Array.isArray(lw.loads)?lw:null; }
   catch(e){ lastWash=null; }
   try{ trips=JSON.parse(await prefGet("oa.trips","[]"))||[]; }catch(e){ trips=[]; }
-  try{ tripsDismissed=JSON.parse(await prefGet("oa.tripsDismissed","[]"))||[]; }catch(e){ tripsDismissed=[]; }
+  // Read together: one wait, not two, so start-up is no longer for the second list.
+  const [dRaw,rRaw]=await Promise.all([prefGet("oa.tripsDismissed","[]"),prefGet("oa.tripsRejected","[]")]);
+  try{ tripsDismissed=JSON.parse(dRaw)||[]; }catch(e){ tripsDismissed=[]; }
+  try{ tripsRejected=JSON.parse(rRaw)||[]; }catch(e){ tripsRejected=[]; }
   await flagTripsFoundUnderOldRules();
   // thermal calibration — written by this page AND by the native FeedbackReceiver,
   // so re-read it on every load rather than trusting the in-memory copy.
@@ -7733,10 +8028,40 @@ $("candList").onclick=async e=>{
   const conf=e.target.closest("[data-conf]"), dis=e.target.closest("[data-dis]");
   if(conf){
     const c=candidates.find(x=>x.calId===conf.dataset.conf); if(!c) return;
-    openTripSheet({id:"trp-"+uuid(),calId:c.calId,title:c.title,start:c.start,end:c.end,
-      type:"vacation",styles:["casual"],notifyDays:2,laundryBefore:false,packed:[]},true,c.hint);
+    // A leg some saved trip already flies home on is not a second trip.
+    if(trips.some(t=>t.returnId===c.calId)){
+      candidates=candidates.filter(x=>x.calId!==c.calId); renderTrips();
+      toast("That flight is already part of a trip"); return;
+    }
+    const gs=c.guess||{}, type=gs.type||"vacation";
+    // The return was proposed at scan time. If a trip has since claimed that flight
+    // — as its own departure or its return — it is not this trip's: drop it and
+    // end the trip with this flight, as before pairing.
+    const ret=c.returnId&&!returnClaimed(c.returnId,null)?c.returnId:"";
+    openTripSheet({id:"trp-"+uuid(),calId:c.calId,title:c.title,start:c.start,
+      end:ret||!c.soloEnd?c.end:c.soloEnd,
+      ...(ret?{returnId:ret}:{}),
+      type,styles:type==="business"?["smart","casual"]:["casual"],
+      notifyDays:2,laundryBefore:false,packed:[]},true,c.hint);
+    // The model's city goes in the box and is looked up now that the user has
+    // said this IS a trip — one tap on the right match instead of typing it.
+    if(gs.city){ $("tsCity").value=gs.city; findCity(); }
   }else if(dis){
-    tripsDismissed.push(dis.dataset.dis);
+    tripsDismissed.push(dis.dataset.dis); tripsRejected.push(dis.dataset.dis);
+    // A card that clearly paired its flight home: "Not a trip" is a no to both
+    // flights, as Delete is — left behind, the flight home paired with the next
+    // departure and invented a trip (review). Not when the direction was unclear:
+    // then that "return" may be the next trip's way out.
+    const own=candidates.find(x=>x.calId===dis.dataset.dis);
+    if(own&&own.returnId&&!own.unclear){
+      tripsDismissed.push(own.returnId); tripsRejected.push(own.returnId);
+      candidates=candidates.filter(x=>x.calId!==own.returnId);
+    }
+    // A card that had proposed this flight as its return ends with its own flight again.
+    for(const c of candidates) if(c.returnId===dis.dataset.dis){
+      if(c.soloEnd){ c.end=c.soloEnd; c.nights=nightsBetween(c.start,c.end); }
+      delete c.returnId; delete c.soloEnd;
+    }
     candidates=candidates.filter(x=>x.calId!==dis.dataset.dis);
     await saveTrips(); toast("Won't suggest that one again");
   }
@@ -7761,7 +8086,7 @@ $("tripList").onclick=e=>{
       cancelTrip(t);
       // The calendar event outlives the trip too: without dismissing it, the very
       // next scan judges it afresh and can put the same trip straight back.
-      if(t.calId) tripsDismissed.push(t.calId);
+      rejectTripLegs(t);
       trips=trips.filter(x=>x.id!==t.id);
     }
     staleTripNote="";
@@ -7797,6 +8122,12 @@ $("tsMinus").onclick=()=>{if(tsheet&&tsheet.trip.notifyDays>0){tsheet.trip.notif
 // capped at 14: past that the fire date falls outside Open-Meteo's forecast window
 // and the push would have to be built from climate normals
 $("tsPlus").onclick=()=>{if(tsheet&&tsheet.trip.notifyDays<14){tsheet.trip.notifyDays++;paintTripSegs();}};
+// Days of clothes moves the END date: the calendar's departure is the one fact the
+// entry gets right. 1–30, the range the server packs for.
+$("tsDayMinus").onclick=()=>{if(tsheet&&nightsBetween(tsheet.trip.start,tsheet.trip.end)>0){
+  tsheet.trip.end=isoAdd(tsheet.trip.end,-1);paintTripWhen();}};
+$("tsDayPlus").onclick=()=>{if(tsheet&&nightsBetween(tsheet.trip.start,tsheet.trip.end)<29){
+  tsheet.trip.end=isoAdd(tsheet.trip.end,1);paintTripWhen();}};
 $("tsFind").onclick=findCity;
 $("tsCity").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();findCity();}});
 $("tsCity").addEventListener("input",syncCityToGeo);
@@ -7818,8 +8149,11 @@ $("tsSave").onclick=async()=>{
   // data, and a corrected destination, dates or reminder settings are not derived —
   // re-scanning would not bring them back.
   delete t.auto;
+  // Checked again at the moment of saving: one flight is never two trips' legs.
+  if(t.returnId&&returnClaimed(t.returnId,t.id)) delete t.returnId;
   if(idx>=0) trips[idx]=t; else trips.push(t);
-  candidates=candidates.filter(c=>c.calId!==t.calId);
+  // Its return leg is part of this trip now, not a candidate of its own.
+  candidates=candidates.filter(c=>c.calId!==t.calId&&(!t.returnId||c.calId!==t.returnId));
   await saveTrips();
   const armed=await armTrip(t);
   closeTripSheet();
@@ -7837,7 +8171,7 @@ $("tsDel").onclick=async()=>{
   // leaves the event in neither `trips` nor `tripsDismissed`, so the very next scan
   // judges it afresh and auto-adds the same trip back — Delete would hold only
   // until the next scan. Record the dismissal so the decision sticks (2026-08-20).
-  if(t.calId&&!tripsDismissed.includes(t.calId)) tripsDismissed.push(t.calId);
+  rejectTripLegs(t);
   candidates=candidates.filter(c=>c.calId!==t.calId);
   await saveTrips(); closeTripSheet(); toast("Trip removed");
 };

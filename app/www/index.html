@@ -3593,14 +3593,16 @@ function geoCountryName(c){
    "Tokyo" alone names Tokyo, Japan AND villages in Papua New Guinea and Nepal, so
    the ambiguity gate below sent every Tokyo flight back to the user to confirm by
    hand (2026-12-23). The model knows which Tokyo it meant, so it is asked for the
-   country and that is tried FIRST, as a qualifier the strict name test enforces.
-   Failing that the bare name gets exactly the old treatment, so a qualifier the
-   region table cannot match never makes anything worse.
+   country and it is enforced as a qualifier by the strict name test.
+   A country the model STATED is never dropped: if "Cambridge, United Kingdom"
+   finds no such place, retrying the bare name would accept Cambridge,
+   Massachusetts — the wrong destination this gate exists to refuse. It asks
+   instead. Only a model that named no country gets the bare-name lookup.
    Returns {g, asked} or {why}. */
 async function placeTriaged(city,country){
   const cq=geoCountryName(country);
   let fail={why:`couldn't place "${city}"`};
-  for(const asked of cq?[`${city}, ${cq}`,city]:[city]){
+  for(const asked of cq?[`${city}, ${cq}`]:[city]){
     let g;
     try{ g=await geocode(asked); }catch(e){ continue; }
     // The Kazakhstan gate. A fuzzy geocode answers a name nobody asked about, and
@@ -3811,32 +3813,38 @@ function toCandidate(ev,back){
 
    The pairing is done HERE, on the phone, from the entries' own text, so the
    return leg's title goes nowhere new. Two entries are one trip when the later one
-   names at least two of the same three-letter codes as the earlier one IN REVERSE
-   ORDER — JFK→HND then HND→JFK. Reverse order is the test that matters: a
-   commuter flying EWR→ORD every Monday shares both codes with next Monday's
-   flight, and that is two trips out, not one there and back. Anything that does
-   not pair stays exactly as it was. */
+   flies the earlier one's route BACKWARDS — JFK→HND, then HND→JFK. Backwards is
+   the test that matters: a commuter flying EWR→ORD every Monday has the same codes
+   in next Monday's entry, and that is two trips out, not one there and back.
+   Anything that does not pair stays exactly as it was. */
 const TRIP_LEG_DAYS=30;
-const legCodes=ev=>[...new Set(`${ev.title||""} ${ev.location||""}`.match(/\b[A-Z]{3}\b/g)||[])];
-function isReturnLeg(out,back){
-  const a=legCodes(out), b=legCodes(back);
-  const shared=a.filter(x=>b.includes(x));
-  if(shared.length<2) return false;
-  return b.filter(x=>shared.includes(x)).join()===[...shared].reverse().join();
-}
-/* {pair: outbound id -> return event, returns: ids that ARE return legs}. Walked
-   in time order and each entry used once, so a return leg is never itself read as
-   the outbound of a trip that runs to the NEXT departure. */
-function pairReturnLegs(events){
-  const evs=(events||[]).filter(e=>e&&e.startDate&&e.endDate).sort((a,b)=>a.startDate-b.startDate);
-  const pair=new Map(), returns=new Set();
-  for(const e of evs){
-    if(returns.has(e.id)||pair.has(e.id)) continue;
-    const back=evs.find(f=>f!==e&&!returns.has(f.id)&&!pair.has(f.id)&&
-      f.startDate>e.startDate&&f.startDate<=e.endDate+TRIP_LEG_DAYS*DAY_MS&&isReturnLeg(e,f));
-    if(back){ pair.set(e.id,back); returns.add(back.id); }
+/* {from, to}: the codes either side of the arrow — the LAST code before it and the
+   FIRST after, so an airline written as letters ("ANA NH109: JFK → HND", "JAL")
+   is not mistaken for an airport. With no arrow, exactly two bracketed codes,
+   "Newark (EWR) … Tokyo Haneda (HND)", in that order. Anything else is not a
+   route, and does not pair. The location field is not read: it names one end at
+   most, and that is already in the title. */
+const LEG_ARROW=/\s*(?:→|->|➔|➝|⟶|=>|—>|–>|✈)\s*/;
+function legRoute(ev){
+  const title=String((ev&&ev.title)||""), code=/\b[A-Z]{3}\b/g;
+  const parts=title.split(LEG_ARROW);
+  if(parts.length===2){
+    const from=(parts[0].match(code)||[]).pop(), to=(parts[1].match(code)||[])[0];
+    return from&&to&&from!==to?{from,to}:null;
   }
-  return {pair,returns};
+  const br=[...title.matchAll(/\(([A-Z]{3})\)/g)].map(m=>m[1]);
+  return br.length===2&&br[0]!==br[1]?{from:br[0],to:br[1]}:null;
+}
+function isReturnLeg(out,back){
+  const a=legRoute(out), b=legRoute(back);
+  return !!(a&&b&&a.from===b.to&&a.to===b.from);
+}
+/* The return leg of `e` among `events`, or null. Only a pair that still makes a
+   trip of at most 30 nights counts: one that would be too long is not a pair, so
+   the outbound is judged on its own as it always was instead of vanishing with it. */
+function findReturnLeg(e,events,taken){
+  return (events||[]).find(f=>f!==e&&!taken.has(f.id)&&f.startDate>e.startDate&&
+    f.startDate<=e.endDate+TRIP_LEG_DAYS*DAY_MS&&isReturnLeg(e,f)&&!!toCandidate(e,f))||null;
 }
 
 /* The calendars they ticked, as a set of ids — the one allow-list the trip scan and
@@ -3896,13 +3904,17 @@ async function scanCalendar(){
   // before it. Only the window itself yields candidates.
   const now=Date.now();
   const events=await readAllowedEvents(now-TRIP_LEG_DAYS*DAY_MS,now+(TRIP_SCAN_DAYS+TRIP_LEG_DAYS)*DAY_MS);
-  const {pair,returns}=pairReturnLegs(events);
   const today=todayISO(), horizon=dayISO(now+TRIP_SCAN_DAYS*DAY_MS);
+  const evs=events.filter(e=>e&&e.startDate&&e.endDate).sort((a,b)=>a.startDate-b.startDate);
   const have=new Set(trips.map(t=>t.calId));
-  candidates=events.filter(e=>!returns.has(e.id)).map(e=>toCandidate(e,pair.get(e.id))).filter(Boolean)
-    .filter(c=>c.end>=today&&c.start<=horizon)
-    .filter(c=>!have.has(c.calId)&&!tripsDismissed.includes(c.calId))
-    .sort((a,b)=>a.start<b.start?-1:1);
+  /* A return leg is USED UP only by a trip that has been settled — one already
+     saved, or one this scan adds. Never on the strength of the text alone: a
+     return whose outbound is older than the look-back reads exactly like the
+     outbound of the NEXT trip (HND→JFK, then JFK→HND), and consuming on sight let
+     it swallow that next departure (pre-push review, 2026-12-23). Judged on its own,
+     it is a "trip" to home — under 100 km, skipped — and the next one is untouched. */
+  const taken=new Set();
+  for(const e of evs) if(have.has(e.id)){ const f=findReturnLeg(e,evs,taken); if(f) taken.add(f.id); }
 
   // Judge them instead of handing the user a list to sort out. Anything that is
   // clearly travel and clearly far becomes a trip on its own; anything clearly
@@ -3910,13 +3922,18 @@ async function scanCalendar(){
   // shown, which is what the confirm step was actually for.
   const decided={added:0, skipped:0, asked:0};
   const still=[];
-  for(const c of candidates){
+  for(const e of evs){
+    if(have.has(e.id)||taken.has(e.id)||tripsDismissed.includes(e.id)) continue;
+    const back=findReturnLeg(e,evs,taken);
+    const c=toCandidate(e,back);
+    if(!c||c.end<today||c.start>horizon) continue;
     const v=await triageCandidate(c);
     if(v.decision==="trip"){
       trips.push({id:"trp-"+uuid(),calId:c.calId,title:c.title,start:c.start,end:c.end,
         lat:v.lat,lon:v.lon,tz:v.tz||"",place:v.place||v.city,type:v.type,
         styles:v.type==="business"?["smart","casual"]:["casual"],
         notifyDays:2,laundryBefore:false,packed:[],auto:true,km:v.km});
+      if(back) taken.add(back.id);
       decided.added++;
     }else if(v.decision==="skip"){
       tripsDismissed.push(c.calId); decided.skipped++;

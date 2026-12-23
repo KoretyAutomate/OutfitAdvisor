@@ -57,8 +57,19 @@ const isoOf = (ms) => { const d = new Date(ms);
 
 /** The device: one calendar holding the given events; the server's triage answer;
     Open-Meteo answering from the captured fixture. */
+const NYC = { results: [{ name: "New York", latitude: 40.71427, longitude: -74.00597,
+  country: "United States", country_code: "US", admin1: "New York", timezone: "America/New_York" }] };
+// Only Cambridge, Massachusetts — as if the geocoder had dropped the English one.
+const CAMBRIDGE_US = { results: [{ name: "Cambridge", latitude: 42.3751, longitude: -71.10561,
+  country: "United States", country_code: "US", admin1: "Massachusetts", timezone: "America/New_York" }] };
+const GEO = { "Tokyo": TOKYO, "New York": NYC, "Cambridge": CAMBRIDGE_US };
+
+/** triage: an answer, or a JS function source taking the request body. */
 function device(events, triage) {
+  const answer = typeof triage === "string" ? triage : `() => (${JSON.stringify(triage)})`;
   ev(`
+    readAllowedEvents = globalThis.__realReadAllowed;
+    triageCandidate = globalThis.__realTriage;
     Plugins.OutfitAlarm = Object.assign(Plugins.OutfitAlarm || {}, { listCalendars: async () => ({calendars:[
       {id:"c1", title:"Personal", account:"me@example.com", shared:false}]}) });
     Plugins.CapacitorCalendar = {
@@ -71,13 +82,14 @@ function device(events, triage) {
     fetch = async (url, opts) => {
       url = String(url);
       if (url.includes("/triage")) {
-        globalThis.__triaged.push(JSON.parse(opts.body));
-        return { ok: true, json: async () => (${JSON.stringify(triage)}) };
+        const body = JSON.parse(opts.body);
+        globalThis.__triaged.push(body);
+        return { ok: true, json: async () => (${answer})(body) };
       }
       if (url.includes("geocoding-api.open-meteo.com")) {
         const name = new URL(url).searchParams.get("name");
         globalThis.__geoAsked.push(name);
-        return { ok: true, json: async () => (name === "Tokyo" ? ${JSON.stringify(TOKYO)} : {}) };
+        return { ok: true, json: async () => (${JSON.stringify(GEO)}[name] || {}) };
       }
       throw new Error("unexpected fetch: " + url);
     };
@@ -89,6 +101,7 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
 
 (async () => {
   await ev("appReady");
+  ev("globalThis.__realReadAllowed = readAllowedEvents; globalThis.__realTriage = triageCandidate;");
 
   console.log("\n--- 1. pairing an outbound flight with its return ---------------");
   check("an outbound and its return are one trip there and back",
@@ -100,17 +113,26 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("entries with no codes never pair",
     ev(`isReturnLeg({title:"Trip to Tokyo"}, {title:"Back from Tokyo"})`) === false);
 
+  check("an airline written as letters is not an airport (ANA … JFK → HND)",
+    ev(`isReturnLeg({title:"ANA NH109: JFK → HND"}, {title:"ANA NH110: HND → JFK"})`) === true &&
+    ev(`JSON.stringify(legRoute({title:"JAL JL5: JFK -> HND"}))`) === '{"from":"JFK","to":"HND"}');
+  check("bracketed codes with no arrow still make a route",
+    ev(`JSON.stringify(legRoute({title:"Newark (EWR) to Tokyo Haneda (HND)"}))`) === '{"from":"EWR","to":"HND"}');
+  check("a title that is not a route has none",
+    ev(`legRoute({title:"Offsite with BOS OFF and NYC team"})`) === null);
+
   const NEXT = { ...OUT, id: "xx100b", startDate: OUT.startDate + 20 * DAY, endDate: OUT.endDate + 20 * DAY };
   const NEXTBACK = { ...BACK, id: "xx101b", startDate: BACK.startDate + 20 * DAY, endDate: BACK.endDate + 20 * DAY };
-  let p = ev(`(()=>{const r=pairReturnLegs(${JSON.stringify([NEXTBACK, BACK, NEXT, OUT])});
-    return {pair:[...r.pair].map(([k,v])=>[k,v.id]), returns:[...r.returns]};})()`);
-  check("two trips on the same route pair each outbound with its OWN return",
-    JSON.stringify(p.pair.sort()) === JSON.stringify([["xx100","xx101"],["xx100b","xx101b"]]), p);
-  check("and a return leg is never read as the start of a trip to the next departure",
-    !p.pair.some(([k]) => k === "xx101"), p);
-  p = ev(`(()=>{const r=pairReturnLegs(${JSON.stringify([OUT, { ...BACK, startDate: OUT.startDate + 40 * DAY, endDate: OUT.startDate + 40 * DAY + H }])});
-    return [...r.pair].length;})()`);
-  check("a 'return' more than TRIP_LEG_DAYS later is not paired", p === 0, p);
+  const all = JSON.stringify([NEXTBACK, BACK, NEXT, OUT].sort((a, b) => a.startDate - b.startDate));
+  check("each outbound finds its OWN return, the nearer one",
+    ev(`findReturnLeg(${JSON.stringify(OUT)}, ${all}, new Set()).id`) === "xx101" &&
+    ev(`findReturnLeg(${JSON.stringify(NEXT)}, ${all}, new Set()).id`) === "xx101b");
+  check("a return already used by a settled trip is not offered again",
+    ev(`findReturnLeg(${JSON.stringify(OUT)}, ${all}, new Set(["xx101"])).id`) === "xx101b");
+  check("a 'return' more than TRIP_LEG_DAYS later is not paired",
+    ev(`findReturnLeg(${JSON.stringify(OUT)}, ${JSON.stringify([OUT, { ...BACK, startDate: OUT.endDate + 31 * DAY, endDate: OUT.endDate + 31 * DAY + H }])}, new Set())`) === null);
+  check("nor one that would make the trip longer than 30 nights",
+    ev(`findReturnLeg(${JSON.stringify(OUT)}, ${JSON.stringify([OUT, { ...BACK, startDate: OUT.endDate + 29.9 * DAY, endDate: OUT.endDate + 30.5 * DAY }])}, new Set())`) === null);
 
   check("toCandidate runs the trip until the return lands",
     ev(`toCandidate(${JSON.stringify(OUT)}, ${JSON.stringify(BACK)}).end`) === isoOf(BACK.endDate) &&
@@ -195,6 +217,40 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("a comma cannot smuggle in a second qualifier",
     !ev('geoCountryName("Japan, Osaka")').includes(","), ev('geoCountryName("Japan, Osaka")'));
   check("nothing that is not a name", ev('geoCountryName("12")') === "" && ev("geoCountryName(null)") === "");
+
+  console.log("\n--- 7. pre-push review findings, end to end -----------------------");
+  // Whichever way the entry flies, the model names where it LANDS.
+  const byTitle = `(b) => /→ New York/.test(b.title)
+    ? {isTrip:true, city:"New York", country:"United States", type:"vacation", confidence:.9, reason:"home"}
+    : ${JSON.stringify(TRIAGE)}`;
+  // A return whose outbound is older than the look-back, then the next trip.
+  // 13 days ago: inside the look-back, and close enough to the next departure to pair
+  // with it on text alone (the reviewer's case was 25 days back, departure tomorrow).
+  const ORPHAN = { ...BACK, id: "old-back", startDate: DAY0 - 20 * DAY, endDate: DAY0 - 20 * DAY + 13 * H };
+  device([ORPHAN, OUT, BACK], byTitle);
+  ev(`readAllowedEvents = async () => ${JSON.stringify([ORPHAN, OUT, BACK])};`);
+  d = await ev("scanCalendar()");
+  const t7 = ev("trips[0]") || {};
+  check("an orphaned return does not swallow the next departure",
+    d.added === 1 && t7.calId === "xx100" && t7.end === isoOf(BACK.endDate), { d, t7 });
+  check("…it is judged as what it is, a flight home, and skipped",
+    ev("tripsDismissed").includes("old-back"), ev("tripsDismissed"));
+
+  device([OUT], { ...TRIAGE, city: "Cambridge", country: "United Kingdom" });
+  d = await ev("scanCalendar()");
+  check("a stated country is never dropped: Cambridge, UK is not placed in Massachusetts",
+    d.added === 0 && d.asked === 1, { d, trips: ev("trips") });
+  check("…and the geocoder was asked only with the country attached",
+    ev("globalThis.__geoAsked").length === 1, ev("globalThis.__geoAsked"));
+
+  device([OUT], { ...TRIAGE, country: null });
+  const LONG = { ...BACK, startDate: OUT.endDate + 29.9 * DAY, endDate: OUT.endDate + 30.5 * DAY };
+  ev("readAllowedEvents = async () => " + JSON.stringify([OUT, LONG]) + ";");
+  ev("triageCandidate = async () => ({decision:'ask', why:'x', guess:{}});");
+  d = await ev("scanCalendar()");
+  check("an over-long pair leaves the outbound as its own candidate, as before",
+    ev("(candidates.find(c=>c.calId==='xx100')||{}).nights") === 1,
+    ev("candidates"));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

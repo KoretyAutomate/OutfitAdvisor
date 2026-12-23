@@ -46,7 +46,9 @@ def test_deleting_a_trip_dismisses_the_calendar_event_it_came_from():
 def test_the_scan_still_skips_what_delete_recorded():
     """The other half of the seam: dismissal only works if the scan honours it."""
     body = _function("async function scanCalendar()")
-    assert re.search(r"!tripsDismissed\.includes\(c\.calId\)", body), \
+    # e.id since 2026-12-23: the scan walks events (to pair return flights), and an
+    # event's id IS the candidate's calId (toCandidate).
+    assert re.search(r"tripsDismissed\.includes\((?:c\.calId|e\.id)\)\)\s*continue|!tripsDismissed\.includes\(c\.calId\)", body), \
         "the scan stopped filtering on tripsDismissed, so Delete cannot hold"
 
 

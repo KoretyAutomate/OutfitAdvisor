@@ -674,6 +674,15 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   d = await ev("scanCalendar()");
   check("a booking the user rejected is no evidence: the real hotel decides",
     ev("trips.length") === 1 && Math.abs(ev("trips[0].lat") - 35.69) < 0.1, ev("trips"));
+  device([OUT, NEPAL_BOOKING, HOTEL, BACK], { ...TRIAGE, country: null });
+  d = await ev("scanCalendar()");
+  check("two bookings in two countries' Tokyo: it asks",
+    ev("trips.length") === 0 && ev("candidates.length") === 1, ev("trips"));
+  const BEFORE = { ...NEPAL_BOOKING, id: "bef", startDate: OUT.startDate - 2 * H, endDate: OUT.startDate - 1.75 * H };
+  device([OUT, BEFORE, HOTEL, BACK], { ...TRIAGE, country: null });
+  d = await ev("scanCalendar()");
+  check("an appointment that ends before take-off is not part of the trip",
+    ev("trips.length") === 1 && Math.abs(ev("trips[0].lat") - 35.69) < 0.1, ev("trips"));
   const HOTEL_LATER = { ...HOTEL, id: "late", startDate: HOTEL.startDate + 10 * DAY, endDate: HOTEL.endDate + 10 * DAY };
   device([OUT, HOTEL_LATER, BACK], { ...TRIAGE, country: null });
   d = await ev("scanCalendar()");

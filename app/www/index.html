@@ -3682,6 +3682,10 @@ function countryInEnglish(v){
 function stayCountry(city,stays){
   const want=String(city||"").normalize("NFKC").trim().toLowerCase();
   if(!want) return "";
+  // Every booking that names this city is read, and they must AGREE: a Tokyo in
+  // Nepal and a Tokyo in Japan during one trip is a question, not whichever the
+  // calendar listed first (review).
+  const found=new Set();
   for(const loc of stays||[]){
     const parts=String(loc).normalize("NFKC").split(",").map(x=>x.trim()).filter(Boolean);
     if(parts.length<2) continue;
@@ -3692,9 +3696,9 @@ function stayCountry(city,stays){
     // word ("12 Tokyo Road, Kathmandu, Nepal") is not (review).
     const locality=parts.slice(0,-1).some(x=>
       x.split(/\s+/).filter(w=>!/\d/.test(w)).join(" ").toLowerCase()===want);
-    if(locality) return country;
+    if(locality) found.add(country);
   }
-  return "";
+  return found.size===1?[...found][0]:"";
 }
 function guessOf(t){
   const city=String(t.city||"").trim();
@@ -4100,9 +4104,13 @@ async function scanCalendar(){
     // for the country only, kept on the phone, and not saved with the card.
     // Not a booking the user said no to: a cancelled hotel left in the calendar is
     // no evidence of where this trip goes (review).
+    // Timed entries must fall between take-off and landing home — an appointment
+    // that ends before the flight leaves is at home (review); all-day ones by date.
+    const away0=e.startDate, away1=(back||e).endDate;
     const stays=evs.filter(x=>x.id!==e.id&&(!back||x.id!==back.id)&&!tripsRejected.includes(x.id)&&
       x.location&&x.startDate&&x.endDate&&
-      dayISO(x.startDate)<=c.end&&legEnd(x)>=c.start).map(x=>String(x.location));
+      (x.isAllDay?dayISO(x.startDate)<=c.end&&legEnd(x)>=c.start:x.startDate<away1&&x.endDate>away0))
+      .map(x=>String(x.location));
     let v=await triageCandidate({...c,stays});
     // Unclear which way it flies: ask, and hold nothing back — if this is really
     // a flight home, the "return" it was paired with is the next trip out. Judged

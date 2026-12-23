@@ -549,6 +549,29 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("and a Japanese outbound pairs with its Japanese return",
     ev(`isReturnLeg({title:"ニューヨーク（JFK）から東京（HND）"}, {title:"東京（HND）からニューヨーク（JFK）"})`) === true);
 
+  console.log("\n--- 19. 'Not a trip' on a paired card is a no to both flights -----");
+  const NEXT9 = { ...OUT, id: "next9", startDate: OUT.startDate + 9 * DAY, endDate: OUT.endDate + 9 * DAY };
+  const NEXT9B = { ...BACK, id: "next9b", startDate: BACK.startDate + 9 * DAY, endDate: BACK.endDate + 9 * DAY };
+  device([OUT, BACK, NEXT9, NEXT9B], { ...TRIAGE, confidence: 0.4 });
+  ev(`home = {label:"Albany, New York",postal:"",lat:42.7,lon:-73.8};`);
+  d = await ev("scanCalendar()");
+  doc.querySelector('#candList [data-dis="xx100"]').click(); await drain(10);
+  check("a clearly paired card rejects its return with it",
+    ev("tripsRejected").includes("xx101"), ev("tripsRejected"));
+  device([OUT, BACK, NEXT9, NEXT9B], byTitle);
+  ev(`home = {label:"Albany, New York",postal:"",lat:42.7,lon:-73.8};
+      tripsRejected = ["xx100","xx101"]; tripsDismissed = ["xx100","xx101"];`);
+  d = await ev("scanCalendar()");
+  check("…so the next scan invents no trip, and the next real one adds itself",
+    !ev("trips").some(t => /New York/.test(t.place || "")) && ev("trips").some(t => t.calId === "next9"),
+    ev("trips").map(t => [t.calId, t.place]));
+  // An UNCLEAR card's "return" may be the next trip out: it is left alone.
+  ev(`candidates = [{...toCandidate(${JSON.stringify(OUT)}, ${JSON.stringify(BACK)}), unclear:true, guess:{}, why:"x"}];
+      tripsRejected = []; tripsDismissed = []; renderTrips();`);
+  doc.querySelector('#candList [data-dis="xx100"]').click(); await drain(10);
+  check("an unclear card's 'return' is not rejected with it",
+    !ev("tripsRejected").includes("xx101"), ev("tripsRejected"));
+
   console.log("\n--- 10. the picker offers each place once -----------------------");
   ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);
   const nyc = await ev(`geocodeMany("NYC")`);

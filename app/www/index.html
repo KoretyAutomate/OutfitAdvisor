@@ -4036,7 +4036,7 @@ async function scanCalendar(){
     }else{
       // Its return rides with it: shown once, on this card, never as a trip of its own.
       if(back&&!unclear) pending.add(back.id);
-      still.push({...c, why:v.why||"", guess:v.guess||{}}); decided.asked++;
+      still.push({...c, why:v.why||"", guess:v.guess||{}, ...(unclear?{unclear:true}:{})}); decided.asked++;
     }
   }
   candidates=still;
@@ -8012,6 +8012,15 @@ $("candList").onclick=async e=>{
     if(gs.city){ $("tsCity").value=gs.city; findCity(); }
   }else if(dis){
     tripsDismissed.push(dis.dataset.dis); tripsRejected.push(dis.dataset.dis);
+    // A card that clearly paired its flight home: "Not a trip" is a no to both
+    // flights, as Delete is — left behind, the flight home paired with the next
+    // departure and invented a trip (review). Not when the direction was unclear:
+    // then that "return" may be the next trip's way out.
+    const own=candidates.find(x=>x.calId===dis.dataset.dis);
+    if(own&&own.returnId&&!own.unclear){
+      tripsDismissed.push(own.returnId); tripsRejected.push(own.returnId);
+      candidates=candidates.filter(x=>x.calId!==own.returnId);
+    }
     // A card that had proposed this flight as its return ends with its own flight again.
     for(const c of candidates) if(c.returnId===dis.dataset.dis){
       if(c.soloEnd){ c.end=c.soloEnd; c.nights=nightsBetween(c.start,c.end); }

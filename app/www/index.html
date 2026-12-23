@@ -3774,7 +3774,13 @@ async function triageCandidate(c){
    names; only its coordinates and the dates reach the weather service. */
 let trips=[];            // {id,calId,title,start,end,lat,lon,place,type,styles[],
                          //  notifyDays,laundryBefore,packed:[{id,qty}],armedAt}
-let tripsDismissed=[];   // calendar event ids the user said are NOT trips
+let tripsDismissed=[];   // calendar event ids never to judge as a trip again
+/* The ones the USER rejected — "Not a trip", Remove, Delete — as opposed to the
+   scan's own skips, which share tripsDismissed. Pairing honours only these: a
+   flight the scan skipped as "a trip to home" may well be somebody's return, and
+   one v1.66 skipped before pairing existed certainly may (pre-push review,
+   2026-12-23). Empty on upgrade, so every older entry counts as a skip. */
+let tripsRejected=[];
 let candidates=[];       // scanned, unconfirmed
 const TRIP_SCAN_DAYS=90, TRIP_KEEP_DAYS=30;
 
@@ -3871,12 +3877,13 @@ function findReturnLeg(e,events,taken){
   const later=(events||[]).filter(f=>f!==e&&f.startDate>e.startDate&&
     f.startDate<=e.endDate+TRIP_LEG_DAYS*DAY_MS).sort((a,b)=>a.startDate-b.startDate);
   for(const f of later){
+    // A flight the user said is "Not a trip" — a cancelled return, a duplicate
+    // departure left in the calendar — neither stretches a trip nor stops the
+    // search for its real return.
+    if(tripsRejected.includes(f.id)) continue;
     const r=legRoute(f);
     if(r&&r.from===out.from&&r.to===out.to) return null;
-    // A flight the user said is "Not a trip" (a cancelled return) never stretches
-    // another trip. The scan never auto-dismisses a return leg (scanCalendar), so
-    // everything in this list is either the user's own no or no one's return.
-    if(!taken.has(f.id)&&!tripsDismissed.includes(f.id)&&isReturnLeg(e,f)&&toCandidate(e,f)) return f;
+    if(!taken.has(f.id)&&isReturnLeg(e,f)&&toCandidate(e,f)) return f;
   }
   return null;
 }
@@ -4005,9 +4012,9 @@ async function scanCalendar(){
       decided.added++;
     }else if(v.decision==="skip"){
       // A flight that reverses an earlier one may be some trip's way home, judged
-      // "a trip to home" here. Remembering that as dismissed would make pairing —
-      // which honours dismissals as the user's own "Not a trip" — refuse it to that
-      // trip for good. Skipped this scan only; judged again next time.
+      // "a trip to home" here. It is skipped this scan only, not remembered: once
+      // its trip is settled it is that trip's return, and a stored skip of a
+      // return is only clutter. (Pairing reads tripsRejected, never this list.)
       if(!evs.some(p=>p.startDate<e.startDate&&isReturnLeg(p,e))) tripsDismissed.push(c.calId);
       decided.skipped++;
     }else{
@@ -4144,6 +4151,7 @@ async function saveTrips(){
   await prefSet("oa.trips",JSON.stringify(trips));
   savePushPayload();           // on a trip the push must dress from the suitcase
   await prefSet("oa.tripsDismissed",JSON.stringify(tripsDismissed.slice(-100)));
+  await prefSet("oa.tripsRejected",JSON.stringify(tripsRejected.slice(-100)));
   renderTrips();
 }
 
@@ -6870,6 +6878,7 @@ async function load(){
   catch(e){ lastWash=null; }
   try{ trips=JSON.parse(await prefGet("oa.trips","[]"))||[]; }catch(e){ trips=[]; }
   try{ tripsDismissed=JSON.parse(await prefGet("oa.tripsDismissed","[]"))||[]; }catch(e){ tripsDismissed=[]; }
+  try{ tripsRejected=JSON.parse(await prefGet("oa.tripsRejected","[]"))||[]; }catch(e){ tripsRejected=[]; }
   await flagTripsFoundUnderOldRules();
   // thermal calibration — written by this page AND by the native FeedbackReceiver,
   // so re-read it on every load rather than trusting the in-memory copy.
@@ -7973,7 +7982,7 @@ $("candList").onclick=async e=>{
     // said this IS a trip — one tap on the right match instead of typing it.
     if(gs.city){ $("tsCity").value=gs.city; findCity(); }
   }else if(dis){
-    tripsDismissed.push(dis.dataset.dis);
+    tripsDismissed.push(dis.dataset.dis); tripsRejected.push(dis.dataset.dis);
     candidates=candidates.filter(x=>x.calId!==dis.dataset.dis);
     await saveTrips(); toast("Won't suggest that one again");
   }
@@ -7998,7 +8007,7 @@ $("tripList").onclick=e=>{
       cancelTrip(t);
       // The calendar event outlives the trip too: without dismissing it, the very
       // next scan judges it afresh and can put the same trip straight back.
-      if(t.calId) tripsDismissed.push(t.calId);
+      if(t.calId){ tripsDismissed.push(t.calId); tripsRejected.push(t.calId); }
       trips=trips.filter(x=>x.id!==t.id);
     }
     staleTripNote="";
@@ -8084,6 +8093,7 @@ $("tsDel").onclick=async()=>{
   // judges it afresh and auto-adds the same trip back — Delete would hold only
   // until the next scan. Record the dismissal so the decision sticks (2026-08-20).
   if(t.calId&&!tripsDismissed.includes(t.calId)) tripsDismissed.push(t.calId);
+  if(t.calId&&!tripsRejected.includes(t.calId)) tripsRejected.push(t.calId);
   candidates=candidates.filter(c=>c.calId!==t.calId);
   await saveTrips(); closeTripSheet(); toast("Trip removed");
 };

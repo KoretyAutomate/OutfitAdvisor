@@ -77,7 +77,7 @@ function device(events, triage) {
       listEventsInRange: async () => ({result: ${JSON.stringify(events)} }),
     };
     calMode = "all"; calSel = []; home = ${HOME};
-    trips = []; tripsDismissed = []; candidates = []; places = [];
+    trips = []; tripsDismissed = []; tripsRejected = []; candidates = []; places = [];
     globalThis.__triaged = []; globalThis.__geoAsked = [];
     fetch = async (url, opts) => {
       url = String(url);
@@ -318,7 +318,7 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
 
   console.log("\n--- 8. the user's 'Not a trip' holds over pairing --------------");
   device([OUT, BACK], TRIAGE);
-  ev(`tripsDismissed = ["xx101"];`);
+  ev(`tripsDismissed = ["xx101"]; tripsRejected = ["xx101"];`);
   d = await ev("scanCalendar()");
   check("a return the user dismissed does not stretch the outbound",
     d.added === 1 && ev("trips[0].end") === isoOf(OUT.endDate), [d, ev("trips[0]")]);
@@ -451,6 +451,28 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("a lookup the user typed over is discarded, not picked under the new name",
     ev("tsheet.trip.lat") == null && ev("tsheet.geo") == null, [ev("tsheet.trip.place"), ev("tsheet.geo")]);
   ev("closeTripSheet();");
+
+  console.log("\n--- 14. the user's no vs the scan's own skips ---------------------");
+  // Upgrading from 1.66: its scan skipped this return as "a trip to home" and
+  // stored that in tripsDismissed. It is not the user's decision.
+  device([OUT, BACK], TRIAGE);
+  ev(`tripsDismissed = ["xx101"];`);
+  d = await ev("scanCalendar()");
+  check("a 1.66 automatic skip does not stop a trip finding its return",
+    d.added === 1 && ev("trips[0].end") === isoOf(BACK.endDate), ev("trips[0]"));
+  // A cancelled duplicate departure the user marked "Not a trip".
+  const DUP = { ...OUT, id: "dup", startDate: OUT.startDate + 1 * H, endDate: OUT.endDate + 1 * H };
+  device([OUT, DUP, BACK], TRIAGE);
+  ev(`tripsDismissed = ["dup"]; tripsRejected = ["dup"];`);
+  d = await ev("scanCalendar()");
+  check("a departure the user rejected does not stop the search for the return",
+    ev("trips").some(t => t.calId === "xx100" && t.end === isoOf(BACK.endDate)), ev("trips"));
+  // "Not a trip" on the card records the user's own no.
+  device([OUT], { ...TRIAGE, confidence: 0.3 });
+  d = await ev("scanCalendar()");
+  doc.querySelector("#candList [data-dis]").click(); await drain(10);
+  check("'Not a trip' is remembered as the user's rejection",
+    ev("tripsRejected").includes("xx100") && ev("tripsDismissed").includes("xx100"), ev("tripsRejected"));
 
   console.log("\n--- 10. the picker offers each place once -----------------------");
   ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);

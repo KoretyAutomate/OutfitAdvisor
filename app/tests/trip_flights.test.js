@@ -412,6 +412,35 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
     ev("trips").filter(t => t.calId === "xx101" || t.returnId === "xx101").length === 1, ev("trips"));
   ev("closeTripSheet(); document.getElementById('packWrap').classList.remove('show');");
 
+  console.log("\n--- 13. third-round review: stale lookups, late returns ----------");
+  // The return reaches the calendar after the trip was added on its own.
+  device([OUT], TRIAGE);
+  d = await ev("scanCalendar()");
+  check("before the return exists, the trip is the flight alone", ev("trips[0].end") === isoOf(OUT.endDate), ev("trips[0]"));
+  ev(`readAllowedEvents = async () => ${JSON.stringify([OUT, BACK])};`);
+  d = await ev("scanCalendar()");
+  check("when the return appears, the untouched automatic trip takes it, dates and all",
+    ev("trips[0].end") === isoOf(BACK.endDate) && ev("trips[0].returnId") === "xx101", ev("trips[0]"));
+  device([OUT], TRIAGE);
+  d = await ev("scanCalendar()");
+  ev("delete trips[0].auto;");                       // saved by hand: the user's now
+  ev(`readAllowedEvents = async () => ${JSON.stringify([OUT, BACK])};`);
+  d = await ev("scanCalendar()");
+  check("one the user saved by hand keeps the dates they chose",
+    ev("trips[0].end") === isoOf(OUT.endDate) && !ev("trips[0].returnId"), ev("trips[0]"));
+
+  // The automatic lookup must not land under text the user has since typed.
+  ev(`trips=[]; openTripSheet({id:"s1",calId:"s1",title:"t",start:"${isoOf(OUT.startDate)}",end:"${isoOf(BACK.endDate)}",
+       type:"vacation",styles:["casual"],notifyDays:2,laundryBefore:false,packed:[]},true,"");
+     document.getElementById("tsCity").value="New York";
+     fetch = async () => { await new Promise(r=>setTimeout(r,30)); return { ok:true, json: async () => (${JSON.stringify(NYC)}) }; };`);
+  const pending = ev("findCity()");
+  doc.getElementById("tsCity").value = "London";
+  await pending; await drain(10);
+  check("a lookup the user typed over is discarded, not picked under the new name",
+    ev("tsheet.trip.lat") == null && ev("tsheet.geo") == null, [ev("tsheet.trip.place"), ev("tsheet.geo")]);
+  ev("closeTripSheet();");
+
   console.log("\n--- 10. the picker offers each place once -----------------------");
   ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);
   const nyc = await ev(`geocodeMany("NYC")`);

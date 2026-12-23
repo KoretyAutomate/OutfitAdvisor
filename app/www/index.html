@@ -3957,7 +3957,16 @@ async function scanCalendar(){
   // return OR as its own departure (second review: a saved HND→JFK trip was
   // claimed as a new trip's return, and two trips shared one flight).
   const claimed={has:id=>taken.has(id)||have.has(id)};
-  for(const e of evs) if(have.has(e.id)){ const f=findReturnLeg(e,evs,claimed); if(f) taken.add(f.id); }
+  // A return that reached the calendar AFTER its trip was saved: an automatic trip
+  // nobody has touched takes it, dates and all. One the user saved by hand keeps
+  // the dates they chose (pre-push review, 2026-12-23).
+  let grew=false;
+  for(const e of evs) if(have.has(e.id)){
+    const f=findReturnLeg(e,evs,claimed); if(!f) continue;
+    taken.add(f.id);
+    const t=trips.find(x=>x.calId===e.id), c=toCandidate(e,f);
+    if(t&&t.auto&&!t.returnId&&c&&c.end>t.end){ t.end=c.end; t.returnId=f.id; grew=true; }
+  }
 
   // Judge them instead of handing the user a list to sort out. Anything that is
   // clearly travel and clearly far becomes a trip on its own; anything clearly
@@ -4004,7 +4013,7 @@ async function scanCalendar(){
     }
   }
   candidates=still;
-  if(decided.added||decided.skipped) await saveTrips();
+  if(decided.added||decided.skipped||grew) await saveTrips();
   renderTrips();
   return decided;
 }
@@ -4943,7 +4952,13 @@ async function findCity(){
   if(!c){ $("tsErr").textContent="Type a city first."; return; }
   $("tsErr").textContent=""; $("tsMatches").innerHTML='<span class="spin"></span>';
   let m=[];
+  const sheet=tsheet;
   try{ m=await geocodeMany(c); }catch(e){ }
+  // The answer is for THIS sheet and THIS text. The lookup now also starts by
+  // itself when a candidate opens, so the user can be typing over it while it
+  // runs — and a lone match auto-picked under the new text stored one city's
+  // coordinates under another's name (pre-push review, 2026-12-23).
+  if(tsheet!==sheet||$("tsCity").value.trim()!==c) return;
   tsheet.matches=m;
   if(!m.length){
     $("tsMatches").innerHTML="";

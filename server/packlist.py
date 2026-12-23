@@ -165,7 +165,7 @@ async def packing_list(days: list[dict], summary: dict, trip: Trip, closet: list
     # (user, 2026-12-23: "This must be a joke"). "p7" is one or two tokens, and it
     # is mapped back here, so nothing outside this function ever sees an alias.
     alias = {f"p{n}": i["id"] for n, i in enumerate(closet, 1)}
-    shown = [{**i, "id": a} for a, i in zip(alias, closet)]
+    shown = [{**i, "id": a} for a, i in zip(alias, closet, strict=True)]
     by_id = {i["id"]: i for i in closet}
     error_note = ""
     for _ in range(2):

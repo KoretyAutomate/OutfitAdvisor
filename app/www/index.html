@@ -3944,7 +3944,9 @@ async function readAllowedEvents(from,to){
   const {result}=await Cal.listEventsInRange({startDate:from,endDate:to});
   // The plugin returns every calendar's events, so this positive allow-list is
   // what keeps a shared calendar — and birthdays, and holiday feeds — out.
-  return (result||[]).filter(e=>allow.has(String(e.calendarId)));
+  // Which calendars were READ goes with the events: a flight that is missing from a
+  // calendar not read was not cancelled, only not looked at (review).
+  return Object.assign((result||[]).filter(e=>allow.has(String(e.calendarId))),{calendars:allow});
 }
 /* Every OCCURRENCE in the ticked calendars (OutfitAlarm.listInstances, native): a weekly
    series begun months ago is in it, which the plugin's Events query misses, and only
@@ -3964,7 +3966,15 @@ async function scanCalendar(){
   // return is then known to be a return rather than the start of a trip.
   // Only the window itself yields candidates.
   const now=Date.now();
-  const events=await readAllowedEvents(now-2*TRIP_LEG_DAYS*DAY_MS,now+(TRIP_SCAN_DAYS+TRIP_LEG_DAYS)*DAY_MS);
+  const readFrom=now-2*TRIP_LEG_DAYS*DAY_MS, readTo=now+(TRIP_SCAN_DAYS+TRIP_LEG_DAYS)*DAY_MS;
+  const events=await readAllowedEvents(readFrom,readTo);
+  // A saved return is known to be GONE only if its own calendar and its date were
+  // both in what was just read. A calendar unticked in the picker, or a return
+  // beyond the range, is unknown — and unknown keeps the trip as it is (review: an
+  // unticked calendar shortened a trip, and deleted a same-day one with its packing).
+  const readCals=events.calendars||new Set();
+  const goneForSure=t=>!!t.returnCal&&readCals.has(t.returnCal)&&
+    t.end>=dayISO(readFrom)&&t.end<=dayISO(readTo);
   const today=todayISO(), horizon=dayISO(now+TRIP_SCAN_DAYS*DAY_MS);
   const evs=events.filter(e=>e&&e.startDate&&e.endDate).sort((a,b)=>a.startDate-b.startDate);
   const have=new Set(trips.map(t=>t.calId));
@@ -3997,17 +4007,19 @@ async function scanCalendar(){
       // Dates come straight from the flights, NOT through toCandidate: its overnight
       // gate made a same-day outbound keep a stale end forever (review).
       const f=evs.find(x=>x.id===t.returnId), fe=f&&f.endDate?legEnd(f):null;
-      if(t.auto&&fe&&fe!==t.end&&fe>=t.start){ t.end=fe; grew=true; }
+      // Never past 30 nights: the packing list refuses a longer trip, so a return
+      // moved that far is not followed and the trip keeps its last usable dates (review).
+      if(t.auto&&fe&&fe!==t.end&&fe>=t.start&&nightsBetween(t.start,fe)<=30){ t.end=fe; grew=true; }
       // GONE from the calendar (cancelled, rebooked as a new entry): an untouched
       // automatic trip lets go of it, ends with its own flight again, and looks
       // for the return that is there now. One saved by hand keeps what the user set.
-      if(!f&&t.auto){
-        delete t.returnId; t.end=legEnd(e); grew=true;
+      if(!f&&t.auto&&goneForSure(t)){
+        delete t.returnId; delete t.returnCal; t.end=legEnd(e); grew=true;
       }else continue;
     }
     const f=findReturnLeg(e,evs,claimed); if(!f) continue;
     // Recorded either way, so the claim is never invisible; only the dates differ.
-    taken.add(f.id); t.returnId=f.id; grew=true;
+    taken.add(f.id); t.returnId=f.id; t.returnCal=String(f.calendarId); grew=true;
     const c=toCandidate(e,f);
     if(t.auto&&c&&c.end>t.end) t.end=c.end;
   }
@@ -4047,7 +4059,7 @@ async function scanCalendar(){
         lat:v.lat,lon:v.lon,tz:v.tz||"",place:v.place||v.city,type:v.type,
         styles:v.type==="business"?["smart","casual"]:["casual"],
         notifyDays:2,laundryBefore:false,packed:[],auto:true,km:v.km,
-        ...(back?{returnId:back.id}:{})});
+        ...(back?{returnId:back.id,returnCal:String(back.calendarId)}:{})});
       if(back) taken.add(back.id);
       decided.added++;
     }else if(v.decision==="skip"){

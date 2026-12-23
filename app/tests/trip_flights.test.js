@@ -234,7 +234,7 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   // with it on text alone (the reviewer's case was 25 days back, departure tomorrow).
   const ORPHAN = { ...BACK, id: "old-back", startDate: DAY0 - 20 * DAY, endDate: DAY0 - 20 * DAY + 13 * H };
   device([ORPHAN, OUT, BACK], byTitle);
-  ev(`readAllowedEvents = async () => ${JSON.stringify([ORPHAN, OUT, BACK])};`);
+  ev(`Plugins.CapacitorCalendar.listEventsInRange = async () => ({result: ${JSON.stringify([ORPHAN, OUT, BACK])}});`);
   d = await ev("scanCalendar()");
   const c7 = ev("candidates[0]") || {};
   check("an orphaned return does not swallow the next departure: it is asked about, whole",
@@ -352,7 +352,7 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   const saved = ev("JSON.stringify(trips)");
   device([PAST_BACK, NEW_OUT], (b) => b);
   ev(`trips = ${saved};`);
-  ev(`readAllowedEvents = async () => ${JSON.stringify([PAST_BACK, NEW_OUT])};`);
+  ev(`Plugins.CapacitorCalendar.listEventsInRange = async () => ({result: ${JSON.stringify([PAST_BACK, NEW_OUT])}});`);
   ev(`triageCandidate = async (c) => (globalThis.__triaged.push(c), {decision:"ask", why:"x", guess:{}});`);
   d = await ev("scanCalendar()");
   check("…so it cannot pair with — and swallow — the next departure",
@@ -417,14 +417,14 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   device([OUT], TRIAGE);
   d = await ev("scanCalendar()");
   check("before the return exists, the trip is the flight alone", ev("trips[0].end") === isoOf(OUT.endDate), ev("trips[0]"));
-  ev(`readAllowedEvents = async () => ${JSON.stringify([OUT, BACK])};`);
+  ev(`Plugins.CapacitorCalendar.listEventsInRange = async () => ({result: ${JSON.stringify([OUT, BACK])}});`);
   d = await ev("scanCalendar()");
   check("when the return appears, the untouched automatic trip takes it, dates and all",
     ev("trips[0].end") === isoOf(BACK.endDate) && ev("trips[0].returnId") === "xx101", ev("trips[0]"));
   device([OUT], TRIAGE);
   d = await ev("scanCalendar()");
   ev("delete trips[0].auto;");                       // saved by hand: the user's now
-  ev(`readAllowedEvents = async () => ${JSON.stringify([OUT, BACK])};`);
+  ev(`Plugins.CapacitorCalendar.listEventsInRange = async () => ({result: ${JSON.stringify([OUT, BACK])}});`);
   d = await ev("scanCalendar()");
   check("one the user saved by hand keeps the dates they chose (its return is recorded)",
     ev("trips[0].end") === isoOf(OUT.endDate) && ev("trips[0].returnId") === "xx101", ev("trips[0]"));
@@ -519,12 +519,12 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   device([OUT, BACK], TRIAGE);
   d = await ev("scanCalendar()");
   const MOVED = { ...BACK, startDate: BACK.startDate + 4 * DAY, endDate: BACK.endDate + 4 * DAY };
-  ev(`readAllowedEvents = async () => ${JSON.stringify([OUT, MOVED])};`);
+  ev(`Plugins.CapacitorCalendar.listEventsInRange = async () => ({result: ${JSON.stringify([OUT, MOVED])}});`);
   d = await ev("scanCalendar()");
   check("an untouched automatic trip follows its return to the new date",
     ev("trips[0].end") === isoOf(MOVED.endDate) && ev("trips[0].returnId") === "xx101", ev("trips[0]"));
   ev("delete trips[0].auto;");
-  ev(`readAllowedEvents = async () => ${JSON.stringify([OUT, BACK])};`);
+  ev(`Plugins.CapacitorCalendar.listEventsInRange = async () => ({result: ${JSON.stringify([OUT, BACK])}});`);
   d = await ev("scanCalendar()");
   check("one saved by hand keeps its dates when the return moves",
     ev("trips[0].end") === isoOf(MOVED.endDate), ev("trips[0]"));
@@ -576,7 +576,7 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   device([OUT, BACK], TRIAGE);
   d = await ev("scanCalendar()");
   const REBOOKED = { ...BACK, id: "rebooked", startDate: BACK.startDate + 4 * DAY, endDate: BACK.endDate + 4 * DAY };
-  ev(`readAllowedEvents = async () => ${JSON.stringify([OUT, REBOOKED])};`);
+  ev(`Plugins.CapacitorCalendar.listEventsInRange = async () => ({result: ${JSON.stringify([OUT, REBOOKED])}});`);
   d = await ev("scanCalendar()");
   check("an automatic trip whose return vanished takes the rebooked one",
     ev("trips[0].returnId") === "rebooked" && ev("trips[0].end") === isoOf(REBOOKED.endDate), ev("trips[0]"));
@@ -592,18 +592,18 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("a same-day outbound with its return becomes a trip",
     ev("trips.length") === 1 && ev("trips[0].end") === isoOf(SD_BACK.endDate), ev("trips"));
   const SD_MOVED = { ...SD_BACK, startDate: SD_BACK.startDate + DAY, endDate: SD_BACK.endDate + DAY };
-  ev(`readAllowedEvents = async () => ${JSON.stringify([SD_OUT, SD_MOVED])};`);
+  ev(`Plugins.CapacitorCalendar.listEventsInRange = async () => ({result: ${JSON.stringify([SD_OUT, SD_MOVED])}});`);
   d = await ev("scanCalendar()");
   check("its return moved a day later: the trip follows",
     ev("trips[0].end") === isoOf(SD_MOVED.endDate), ev("trips"));
   const SD_SAMEDAY = { ...SD_BACK, startDate: D3 + 15 * H, endDate: D3 + 18 * H };
-  ev(`readAllowedEvents = async () => ${JSON.stringify([SD_OUT, SD_SAMEDAY])};`);
+  ev(`Plugins.CapacitorCalendar.listEventsInRange = async () => ({result: ${JSON.stringify([SD_OUT, SD_SAMEDAY])}});`);
   d = await ev("scanCalendar()");
   check("its return moved to departure day: no night, the automatic trip goes",
     ev("trips.length") === 0, ev("trips"));
   device([SD_OUT, SD_BACK], TRIAGE);
   d = await ev("scanCalendar()");
-  ev(`readAllowedEvents = async () => ${JSON.stringify([SD_OUT])};`);
+  ev(`Plugins.CapacitorCalendar.listEventsInRange = async () => ({result: ${JSON.stringify([SD_OUT])}});`);
   d = await ev("scanCalendar()");
   check("its return cancelled: no night left, so the automatic trip goes",
     ev("trips.length") === 0, ev("trips"));
@@ -611,10 +611,32 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
     !ev("tripsDismissed").includes("sd1"), ev("tripsDismissed"));
   device([OUT, BACK], TRIAGE);
   d = await ev("scanCalendar()");
-  ev(`readAllowedEvents = async () => ${JSON.stringify([OUT])};`);
+  ev(`Plugins.CapacitorCalendar.listEventsInRange = async () => ({result: ${JSON.stringify([OUT])}});`);
   d = await ev("scanCalendar()");
   check("an overnight outbound whose return vanished ends where its own flight lands",
     ev("trips.length") === 1 && ev("trips[0].end") === isoOf(OUT.endDate), ev("trips"));
+
+  console.log("\n--- 22. a return not read is not a return cancelled; 30 nights max ---");
+  const OTHER_BACK = { ...SD_BACK, id: "sd2w", calendarId: "c2" };
+  device([SD_OUT, OTHER_BACK], TRIAGE);
+  ev(`Plugins.OutfitAlarm.listCalendars = async () => ({calendars:[
+        {id:"c1", title:"Personal", account:"me@example.com", shared:false},
+        {id:"c2", title:"Travel", account:"me@example.com", shared:false}]});`);
+  d = await ev("scanCalendar()");
+  check("a return in a second calendar pairs, and its calendar is recorded",
+    ev("trips[0] && trips[0].returnCal") === "c2", ev("trips"));
+  ev(`calMode = "some"; calSel = ["c1"];`);
+  d = await ev("scanCalendar()");
+  check("that calendar unticked: the trip keeps its return and its dates",
+    ev("trips.length") === 1 && ev("trips[0].returnId") === "sd2w" && ev("trips[0].end") === isoOf(OTHER_BACK.endDate),
+    ev("trips"));
+  device([OUT, BACK], TRIAGE);
+  d = await ev("scanCalendar()");
+  const FAR = { ...BACK, startDate: OUT.startDate + 37 * DAY, endDate: OUT.startDate + 37 * DAY + 3 * H };
+  ev(`Plugins.CapacitorCalendar.listEventsInRange = async () => ({result: ${JSON.stringify([OUT, FAR])}});`);
+  d = await ev("scanCalendar()");
+  check("a return moved past 30 nights is not followed",
+    ev("trips[0].end") === isoOf(BACK.endDate), ev("trips"));
 
   console.log("\n--- 10. the picker offers each place once -----------------------");
   ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);

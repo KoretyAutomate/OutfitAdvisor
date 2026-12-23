@@ -1,0 +1,201 @@
+/**
+ * trip_flights.test.js — a flight in the calendar becomes the whole trip (2026-12-23).
+ *
+ * The user's screenshot: a flight to Tokyo Haneda sat under "Looks like a trip"
+ * with It's a trip / Not a trip, and It's a trip opened a blank form. "This is too much effort. It should read the location, title, and classify
+ * what the trip is already as well as how many days of changes are needed."
+ *
+ * Three causes, each pinned here:
+ *   1. The model said Tokyo, 90% sure — but "Tokyo" also names villages in Papua
+ *      New Guinea and Nepal, so the ambiguity gate sent it back to the user. The
+ *      model now names the country, and "Tokyo, Japan" is tried first.
+ *   2. The flight entry covers the FLIGHT (departure day to arrival day). The
+ *      return lands the same day it leaves, spans no night and was never read —
+ *      packing was sized for 2 days instead of 3. The return leg is now paired with the outbound.
+ *   3. When it still has to ask, the sheet opens on the model's answer — city,
+ *      kind of trip — not on a blank form; and the number of days can be changed.
+ *
+ * Run: npm test   (or: node tests/trip_flights.test.js)
+ */
+const fs = require("fs");
+const path = require("path");
+const { JSDOM } = require("jsdom");
+
+const HTML = path.join(__dirname, "..", "www", "index.html");
+let passed = 0, failed = 0;
+const check = (name, cond, detail = "") => {
+  if (cond) { passed++; console.log(`[PASS] ${name}`); }
+  else { failed++; console.log(`[FAIL] ${name}  ${JSON.stringify(detail)}`); }
+};
+
+const dom = new JSDOM(fs.readFileSync(HTML, "utf8"), {
+  runScripts: "dangerously", url: "https://localhost/", pretendToBeVisual: true,
+});
+const w = dom.window;
+const doc = w.document;
+const ev = (c) => w.eval(c);
+const drain = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise(r => setTimeout(r, 0)); };
+
+const HOME = '{label:"Princeton, New Jersey, 08540",postal:"08540",lat:40.4,lon:-74.7}';
+// Open-Meteo's real answer to name=Tokyo, captured 2026-12-23 and trimmed.
+const TOKYO = {"results": [{"name": "Tokyo", "latitude": 35.6895, "longitude": 139.69171, "country": "Japan", "country_code": "JP", "admin1": "Tokyo", "timezone": "Asia/Tokyo"}, {"name": "Tokyo", "latitude": -8.4, "longitude": 147.15, "country": "Papua New Guinea", "country_code": "PG", "admin1": "Central Province", "timezone": "Pacific/Port_Moresby"}, {"name": "Tokyo", "latitude": 29.16998, "longitude": 83.16319, "country": "Nepal", "country_code": "NP", "admin1": "Karnali Pradesh", "admin2": "Dolpa", "timezone": "Asia/Kathmandu"}, {"name": "Tōkyō Zan", "latitude": 37.94393, "longitude": 138.47507, "country": "Japan", "country_code": "JP", "admin1": "Niigata", "admin2": "Sado", "timezone": "Asia/Tokyo"}, {"name": "Tokyo Hill", "latitude": 26.92061, "longitude": -97.86361, "country": "United States", "country_code": "US", "admin1": "Texas", "admin2": "Kenedy", "timezone": "America/Chicago"}, {"name": "Tonggŏch’ado-ri", "latitude": 34.23806, "longitude": 125.93944, "country": "South Korea", "country_code": "KR", "admin1": "Jeollanam-do", "admin2": "Jindo-gun", "timezone": "Asia/Seoul"}, {"name": "Tokyo Heliport", "latitude": 35.63333, "longitude": 139.85, "country": "Japan", "country_code": "JP", "admin1": "Chiba", "admin2": "Urayasu-shi", "timezone": "Asia/Tokyo"}, {"name": "Tokyo Disney Land", "latitude": 35.63308, "longitude": 139.88057, "country": "Japan", "country_code": "JP", "admin1": "Chiba", "admin2": "Urayasu-shi", "timezone": "Asia/Tokyo"}, {"name": "Country Farm German Village", "latitude": 35.40516, "longitude": 140.06017, "country": "Japan", "country_code": "JP", "admin1": "Chiba", "admin2": "Sodegaura-shi", "timezone": "Asia/Tokyo"}, {"name": "Tōkyōkō Yachō Kōen", "latitude": 35.58362, "longitude": 139.76283, "country": "Japan", "country_code": "JP", "admin1": "Tokyo", "admin2": "Ōta-ku", "timezone": "Asia/Tokyo"}, {"name": "Tokyo Disney Resort", "latitude": 35.63285, "longitude": 139.88129, "country": "Japan", "country_code": "JP", "admin1": "Chiba", "admin2": "Urayasu-shi", "timezone": "Asia/Tokyo"}, {"name": "Tokyo International Airport", "latitude": 35.55226, "longitude": 139.7797, "country": "Japan", "country_code": "JP", "admin1": "Tokyo", "admin2": "Ōta-ku", "timezone": "Asia/Tokyo"}, {"name": "Tōkyō Rinkai Kōiki Bōsai Kōen", "latitude": 35.63538, "longitude": 139.79436, "country": "Japan", "country_code": "JP", "admin1": "Tokyo", "admin2": "Koto-ku", "timezone": "Asia/Tokyo"}]};
+
+// An outbound and a return shaped like the real ones (fictional flights, a week
+// from now), in phone time: out 09:45 → 00:20 next day, back 02:25 → 15:15 same day.
+const H = 3600000, DAY = 24 * H;
+const DAY0 = (() => { const d = new Date(Date.now() + 7 * DAY); d.setHours(0, 0, 0, 0); return d.getTime(); })();
+const OUT = { id: "xx100", calendarId: "c1", isAllDay: false,
+  title: "Sky Air XX100: New York (JFK) → Tokyo Haneda (HND)",
+  location: "John F. Kennedy International Airport (JFK), Terminal 4",
+  startDate: DAY0 + 9.75 * H, endDate: DAY0 + DAY + 20 / 60 * H };
+const BACK = { id: "xx101", calendarId: "c1", isAllDay: false,
+  title: "Sky Air XX101: Tokyo Haneda (HND) → New York (JFK)",
+  location: "Tokyo Haneda Airport (HND), Terminal 3",
+  startDate: DAY0 + 2 * DAY + 2.4167 * H, endDate: DAY0 + 2 * DAY + 15.25 * H };
+const isoOf = (ms) => { const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
+
+/** The device: one calendar holding the given events; the server's triage answer;
+    Open-Meteo answering from the captured fixture. */
+function device(events, triage) {
+  ev(`
+    Plugins.OutfitAlarm = Object.assign(Plugins.OutfitAlarm || {}, { listCalendars: async () => ({calendars:[
+      {id:"c1", title:"Personal", account:"me@example.com", shared:false}]}) });
+    Plugins.CapacitorCalendar = {
+      checkPermission: async () => ({result:"granted"}),
+      listEventsInRange: async () => ({result: ${JSON.stringify(events)} }),
+    };
+    calMode = "all"; calSel = []; home = ${HOME};
+    trips = []; tripsDismissed = []; candidates = []; places = [];
+    globalThis.__triaged = []; globalThis.__geoAsked = [];
+    fetch = async (url, opts) => {
+      url = String(url);
+      if (url.includes("/triage")) {
+        globalThis.__triaged.push(JSON.parse(opts.body));
+        return { ok: true, json: async () => (${JSON.stringify(triage)}) };
+      }
+      if (url.includes("geocoding-api.open-meteo.com")) {
+        const name = new URL(url).searchParams.get("name");
+        globalThis.__geoAsked.push(name);
+        return { ok: true, json: async () => (name === "Tokyo" ? ${JSON.stringify(TOKYO)} : {}) };
+      }
+      throw new Error("unexpected fetch: " + url);
+    };
+  `);
+}
+
+const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business",
+                 confidence: 0.9, reason: "International flight to Tokyo" };
+
+(async () => {
+  await ev("appReady");
+
+  console.log("\n--- 1. pairing an outbound flight with its return ---------------");
+  check("an outbound and its return are one trip there and back",
+    ev(`isReturnLeg(${JSON.stringify(OUT)}, ${JSON.stringify(BACK)})`) === true);
+  check("the same route flown again in the SAME direction is not a return",
+    ev(`isReturnLeg(${JSON.stringify(OUT)}, ${JSON.stringify({ ...OUT, id: "x" })})`) === false);
+  check("one shared code is not enough (a connection onward from Haneda)",
+    ev(`isReturnLeg(${JSON.stringify(OUT)}, {title:"ANA NH15: Tokyo (HND) → Osaka (ITM)",location:""})`) === false);
+  check("entries with no codes never pair",
+    ev(`isReturnLeg({title:"Trip to Tokyo"}, {title:"Back from Tokyo"})`) === false);
+
+  const NEXT = { ...OUT, id: "xx100b", startDate: OUT.startDate + 20 * DAY, endDate: OUT.endDate + 20 * DAY };
+  const NEXTBACK = { ...BACK, id: "xx101b", startDate: BACK.startDate + 20 * DAY, endDate: BACK.endDate + 20 * DAY };
+  let p = ev(`(()=>{const r=pairReturnLegs(${JSON.stringify([NEXTBACK, BACK, NEXT, OUT])});
+    return {pair:[...r.pair].map(([k,v])=>[k,v.id]), returns:[...r.returns]};})()`);
+  check("two trips on the same route pair each outbound with its OWN return",
+    JSON.stringify(p.pair.sort()) === JSON.stringify([["xx100","xx101"],["xx100b","xx101b"]]), p);
+  check("and a return leg is never read as the start of a trip to the next departure",
+    !p.pair.some(([k]) => k === "xx101"), p);
+  p = ev(`(()=>{const r=pairReturnLegs(${JSON.stringify([OUT, { ...BACK, startDate: OUT.startDate + 40 * DAY, endDate: OUT.startDate + 40 * DAY + H }])});
+    return [...r.pair].length;})()`);
+  check("a 'return' more than TRIP_LEG_DAYS later is not paired", p === 0, p);
+
+  check("toCandidate runs the trip until the return lands",
+    ev(`toCandidate(${JSON.stringify(OUT)}, ${JSON.stringify(BACK)}).end`) === isoOf(BACK.endDate) &&
+    ev(`toCandidate(${JSON.stringify(OUT)}, ${JSON.stringify(BACK)}).nights`) === 2);
+  check("without one it is the flight alone, as before",
+    ev(`toCandidate(${JSON.stringify(OUT)}).nights`) === 1);
+
+  console.log("\n--- 2. a Tokyo flight now adds itself, at its full length ------");
+  device([OUT, BACK], TRIAGE);
+  let d = await ev("scanCalendar()");
+  check("THE POINT: the Tokyo flight becomes a trip without a question",
+    d.added === 1 && d.asked === 0 && ev("candidates.length") === 0, d);
+  const t = ev("trips[0]") || {};
+  check("to Tokyo, JAPAN — not the namesake in Papua New Guinea or Nepal",
+    /^Tokyo, .*JP$/.test(t.place || "") && Math.abs(t.lat - 35.69) < 0.1, t.place);
+  check("from the outbound's departure to the return's landing: 3 days of clothes",
+    t.start === isoOf(OUT.startDate) && t.end === isoOf(BACK.endDate) &&
+    ev(`nightsBetween(trips[0].start, trips[0].end)`) + 1 === 3, [t.start, t.end]);
+  check("classified as the model said: business, smart and casual",
+    t.type === "business" && JSON.stringify(t.styles) === '["smart","casual"]', t);
+  check("the return flight was not judged as a trip of its own",
+    ev("globalThis.__triaged.length") === 1, ev("globalThis.__triaged.length"));
+  check("the return's text never left the phone",
+    !JSON.stringify(ev("globalThis.__triaged")).includes("XX101"), ev("globalThis.__triaged"));
+  check("the geocoder saw only the city name — never the airport or the hotel",
+    ev("globalThis.__geoAsked").every(n => n === "Tokyo"), ev("globalThis.__geoAsked"));
+  d = await ev("scanCalendar()");
+  check("a second scan adds nothing more", d.added === 0 && ev("trips.length") === 1, d);
+
+  console.log("\n--- 3. without a country it still asks — the old safety holds ----");
+  device([OUT, BACK], { ...TRIAGE, country: null });
+  d = await ev("scanCalendar()");
+  check("bare 'Tokyo' names several far-apart places, so it asks",
+    d.added === 0 && d.asked === 1, d);
+  const c = ev("candidates[0]") || {};
+  check("…but the question carries the model's answer",
+    c.guess && c.guess.city === "Tokyo" && c.guess.type === "business", c.guess);
+  check("…and the reason it is asking", /different places/.test(c.why || ""), c.why);
+  check("the card shows the guess, the length and the reason",
+    /Tokyo · business · 3 days/.test(doc.getElementById("candList").textContent) &&
+    /asking because/.test(doc.getElementById("candList").textContent),
+    doc.getElementById("candList").textContent);
+
+  console.log("\n--- 4. It's a trip → opens on the answer, not a blank form -------");
+  device([OUT, BACK], { ...TRIAGE, country: "Japan", confidence: 0.4 });
+  d = await ev("scanCalendar()");
+  check("an unsure model still asks", d.asked === 1 && d.added === 0, d);
+  check("and its guess is 'Tokyo, Japan'", ev("candidates[0].guess.city") === "Tokyo, Japan", ev("candidates[0]"));
+  doc.querySelector("#candList [data-conf]").click();
+  await drain(20);
+  check("the sheet's city box is already filled in", doc.getElementById("tsCity").value === "Tokyo, Japan",
+    doc.getElementById("tsCity").value);
+  check("the kind of trip is already chosen",
+    doc.querySelector('#tsType [data-t="business"]').classList.contains("on") &&
+    doc.querySelector('#tsStyles [data-s="smart"]').classList.contains("on"));
+  const first = doc.querySelector("#tsMatches [data-pick]");
+  check("Tokyo, Japan is the first match offered", !!first && /Tokyo, Tokyo, Japan/.test(first.textContent),
+    first && first.textContent);
+  check("the sheet counts the whole trip: 3 days",
+    doc.getElementById("tsNDays").textContent === "3" && /3 days/.test(doc.getElementById("tsWhen").textContent),
+    doc.getElementById("tsWhen").textContent);
+
+  console.log("\n--- 5. days of clothes can be changed --------------------------");
+  doc.getElementById("tsDayPlus").click(); doc.getElementById("tsDayPlus").click();
+  check("+ adds a day to the end", ev("tsheet.trip.end") === isoOf(BACK.endDate + 2 * DAY) &&
+    doc.getElementById("tsNDays").textContent === "5", ev("tsheet.trip.end"));
+  for (let i = 0; i < 10; i++) doc.getElementById("tsDayMinus").click();
+  check("− stops at one day, never before departure",
+    ev("tsheet.trip.end") === ev("tsheet.trip.start") && doc.getElementById("tsNDays").textContent === "1",
+    [ev("tsheet.trip.start"), ev("tsheet.trip.end")]);
+  for (let i = 0; i < 40; i++) doc.getElementById("tsDayPlus").click();
+  check("+ stops at 30 days, the most the server will pack for",
+    doc.getElementById("tsNDays").textContent === "30", doc.getElementById("tsNDays").textContent);
+  check("isoAdd crosses a month and a year by the calendar",
+    ev('isoAdd("2026-12-31",1)') === "2027-01-01" && ev('isoAdd("2027-03-01",-1)') === "2027-02-28");
+  check("and the clocks going back does not lose a day",
+    ev('isoAdd("2026-11-01",1)') === "2026-11-02");
+
+  console.log("\n--- 6. the country qualifier is normalised ---------------------");
+  check("USA and UK become the geocoder's names",
+    ev('geoCountryName("USA")') === "United States" && ev('geoCountryName("uk")') === "United Kingdom");
+  check("a comma cannot smuggle in a second qualifier",
+    !ev('geoCountryName("Japan, Osaka")').includes(","), ev('geoCountryName("Japan, Osaka")'));
+  check("nothing that is not a name", ev('geoCountryName("12")') === "" && ev("geoCountryName(null)") === "");
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

@@ -681,6 +681,15 @@
   <div class="sheet">
     <h3 id="tsTitle">Confirm trip</h3>
     <p class="note" id="tsWhen" style="margin-top:-6px"></p>
+    <!-- A calendar entry for a flight covers the flight, not the stay. When the
+         return leg could not be found the user says how long they are away here,
+         rather than packing two days of clothes for a week (2026-12-23). -->
+    <div class="frow">
+      <label class="lbl" style="flex:1">Days of clothes</label>
+      <div class="stepper">
+        <button id="tsDayMinus">−</button><b id="tsNDays">1</b><button id="tsDayPlus">+</button>
+      </div>
+    </div>
 
     <label class="lbl">Where are you going?</label>
     <div class="row">
@@ -1989,7 +1998,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.66";
+const WEB_BUILD="1.67";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -3568,9 +3577,82 @@ async function setHomeFromHere(){
   }
 }
 
+/* The model's country, as a qualifier the geocoder's own region fields can match.
+   Open-Meteo reports "United States"/"US" and "United Kingdom"/"GB"; the model
+   says "USA" and "UK" as often as not, and an unmatched qualifier would only cost
+   the second, bare lookup — but that is the lookup that finds Tokyo in Nepal. */
+const GEO_COUNTRY_ALIAS={"usa":"United States","us":"United States","u.s.":"United States",
+  "u.s.a.":"United States","united states of america":"United States","america":"United States",
+  "uk":"United Kingdom","u.k.":"United Kingdom","great britain":"United Kingdom","britain":"United Kingdom"};
+function geoCountryName(c){
+  const v=String(c||"").replace(/[,`\r\n]/g," ").trim().slice(0,40);
+  if(!v||(v.match(/\p{L}/gu)||[]).length<2) return "";
+  return GEO_COUNTRY_ALIAS[v.toLowerCase()]||v;
+}
+/* Place the city the model named, with every unattended-path gate applied.
+   "Tokyo" alone names Tokyo, Japan AND villages in Papua New Guinea and Nepal, so
+   the ambiguity gate below sent every Tokyo flight back to the user to confirm by
+   hand (2026-12-23). The model knows which Tokyo it meant, so it is asked for the
+   country and that is tried FIRST, as a qualifier the strict name test enforces.
+   Failing that the bare name gets exactly the old treatment, so a qualifier the
+   region table cannot match never makes anything worse.
+   Returns {g, asked} or {why}. */
+async function placeTriaged(city,country){
+  const cq=geoCountryName(country);
+  let fail={why:`couldn't place "${city}"`};
+  for(const asked of cq?[`${city}, ${cq}`,city]:[city]){
+    let g;
+    try{ g=await geocode(asked); }catch(e){ continue; }
+    // The Kazakhstan gate. A fuzzy geocode answers a name nobody asked about, and
+    // the distance test then PASSES precisely because the answer is far away — the
+    // wronger the hit, the more certainly it becomes a trip. If the place we got
+    // back is not the place we asked about, we have not placed it, and an unplaced
+    // candidate is asked about rather than invented.
+    // The WHOLE name is compared, qualifier included: the model is asked for a bare
+    // city and does not always give one, and "Cambridge, UK" answered with Cambridge,
+    // Massachusetts is a wrong destination 5,000 km out that a city-only test waves
+    // through.
+    // geoPlaceEXACT, not geoPlaceMatches: nobody is looking at this answer, so the
+    // name that comes back has to be the name that was asked for. The loose test
+    // lets a name grow by whole words, which is right when a human is reading the
+    // result and wrong here — "Frankfurt" would accept "Frankfurt (Oder)" and
+    // "York" would accept "York New Salem", each of them the Petropavl failure with
+    // a plausible-looking name on it.
+    // Deliberately does not name what came back, for the same reason the picker
+    // does not: quoting "Petropavl, North Kazakhstan" reads as a suggestion.
+    if(!geoPlaceExact(asked,g)) continue;
+    // AMBIGUITY IS NOT A DECISION. Several real places carry this exact name and
+    // they are far apart — Princeton NJ and Princeton IN are 1,130 km apart, and
+    // nothing in a bare "Princeton" says which the event means. Choosing the nearest
+    // would silently cancel a genuine trip to the distant one; choosing the biggest
+    // is how the Kazakhstan trips got invented. Both answers are wrong a fair share
+    // of the time, so neither is taken unattended: one confirmation tap, the same
+    // price this app pays everywhere else it cannot be sure.
+    const alts=g.alts||[];
+    if(alts.length>1&&alts.some(a=>haversineKm(alts[0].lat,alts[0].lon,a.lat,a.lon)>=TRIP_MIN_KM)){
+      fail={why:`"${asked}" names ${alts.length} different places`}; continue;
+    }
+    return {g,asked};
+  }
+  return fail;
+}
+
 /* Judge one candidate: ask the DGX what it is, geocode only the CITY it returns,
    and measure. Returns {decision, ...} — never throws, because a triage failure
    must degrade to asking the user, not to losing the candidate. */
+/* What the model already said about an entry it could not settle alone. A
+   question that comes back to the user still carries the answer so far, so the
+   confirm sheet opens on it instead of on a blank form (user, 2026-12-23: "it
+   should read the location, title, and classify what the trip is already").
+   Never coordinates: nothing here was placed unattended, and the sheet looks the
+   name up only once the user has said it is a trip. */
+const guessType=t=>t&&(t.type==="business"||t.type==="vacation")?t.type:"";
+function guessOf(t){
+  const city=String(t.city||"").trim();
+  const country=geoCountryName(t.country);
+  return {type:guessType(t), ...(city?{city:country?`${city}, ${country}`:city}:{})};
+}
+
 async function triageCandidate(c){
   if(!home) return {decision:"ask", why:"no home area set"};
   /* A code the user has TAUGHT us is not a question. Answered here, before the
@@ -3632,7 +3714,7 @@ async function triageCandidate(c){
   // not a city name. Demanding one anyway throws away the answer already in hand
   // and sends the user back to confirming by hand — the thing this table exists to
   // stop. Raised by the pre-push reviewer, 2026-08-24.
-  if(!kp&&!t.city) return {decision:"ask", why:"no city could be determined"};
+  if(!kp&&!t.city) return {decision:"ask", why:"no city could be determined", guess:{type:guessType(t)}};
   /* Whether the taught code is THIS event's destination.
      A location field can name where you set OFF from, not where you are going:
      "Flight to London" with location PPK is a real trip, and treating the code as
@@ -3655,12 +3737,12 @@ async function triageCandidate(c){
   // server defaults a missing or unparseable confidence to 0.5, so an answer that
   // does not state one lands here too, deliberately.
   if(!(t.confidence>=TRIAGE_MIN_CONF))
-    return {decision:"ask", why:`not sure this is travel (${Math.round((t.confidence||0)*100)}%)`};
+    return {decision:"ask", why:`not sure this is travel (${Math.round((t.confidence||0)*100)}%)`, guess:guessOf(t)};
   // The LLM writes this string and a PUBLIC geocoder is about to be asked it, so
   // it has to look like a place name before either happens. Any script counts —
   // the test is "two letters", not "two Latin letters".
   if(!kpIsDestination&&(String(t.city).match(/\p{L}/gu)||[]).length<2)
-    return {decision:"ask", why:`"${t.city}" isn't a place name`};
+    return {decision:"ask", why:`"${t.city}" isn't a place name`, guess:{type:guessType(t)}};
   let g;
   if(kpIsDestination){
     // Known: nothing is geocoded, and none of the name-matching guards below can
@@ -3668,38 +3750,10 @@ async function triageCandidate(c){
     g={lat:kp.lat, lon:kp.lon, tz:kp.tz||"", place:kp.place, regions:[], alts:[]};
     t={...t, city:kp.city};
   }else{
-    try{ g=await geocode(t.city); }catch(e){ return {decision:"ask", why:`couldn't place "${t.city}"`}; }
+    const placed=await placeTriaged(t.city,t.country);
+    if(!placed.g) return {decision:"ask", why:placed.why, guess:guessOf(t)};
+    g=placed.g;
   }
-  // The Kazakhstan gate. A fuzzy geocode answers a name nobody asked about, and
-  // the distance test then PASSES precisely because the answer is far away — the
-  // wronger the hit, the more certainly it becomes a trip. If the place we got
-  // back is not the place we asked about, we have not placed it, and an unplaced
-  // candidate is asked about rather than invented.
-  // The WHOLE name is compared, qualifier included: the model is asked for a bare
-  // city and does not always give one, and "Cambridge, UK" answered with Cambridge,
-  // Massachusetts is a wrong destination 5,000 km out that a city-only test waves
-  // through.
-  // geoPlaceEXACT, not geoPlaceMatches: nobody is looking at this answer, so the
-  // name that comes back has to be the name that was asked for. The loose test
-  // lets a name grow by whole words, which is right when a human is reading the
-  // result and wrong here — "Frankfurt" would accept "Frankfurt (Oder)" and
-  // "York" would accept "York New Salem", each of them the Petropavl failure with
-  // a plausible-looking name on it.
-  if(!kpIsDestination&&!geoPlaceExact(t.city,g))
-    // Deliberately does not name what came back, for the same reason the picker
-    // does not: quoting "Petropavl, North Kazakhstan" reads as a suggestion, and
-    // this string is one screen away from being shown at any time.
-    return {decision:"ask", why:`couldn't place "${t.city}"`};
-  // AMBIGUITY IS NOT A DECISION. Several real places carry this exact name and
-  // they are far apart — Princeton NJ and Princeton IN are 1,130 km apart, and
-  // nothing in a bare "Princeton" says which the event means. Choosing the nearest
-  // would silently cancel a genuine trip to the distant one; choosing the biggest
-  // is how the Kazakhstan trips got invented. Both answers are wrong a fair share
-  // of the time, so neither is taken unattended: one confirmation tap, the same
-  // price this app pays everywhere else it cannot be sure.
-  const alts=kpIsDestination?[]:(g.alts||[]);
-  if(alts.length>1&&alts.some(a=>haversineKm(alts[0].lat,alts[0].lon,a.lat,a.lon)>=TRIP_MIN_KM))
-    return {decision:"ask", why:`"${t.city}" names ${alts.length} different places`};
   const km=haversineKm(home.lat,home.lon,g.lat,g.lon);
   if(km<TRIP_MIN_KM) return {decision:"skip", why:`${Math.round(km)} km from home`};
   if(c.nights<1)     return {decision:"skip", why:"no overnight"};
@@ -3735,14 +3789,54 @@ const nightsBetween=(a,b)=>Math.round((isoMs(b)-isoMs(a))/DAY_MS);
    NOTE: the plugin's CalendarEvent exposes no recurrence rule, so we cannot filter
    recurring events explicitly. The overnight test already excludes the daily-standup
    case, and the user confirms every candidate anyway. */
-function toCandidate(ev){
+function toCandidate(ev,back){
   if(!ev.startDate||!ev.endDate) return null;
+  // With a return leg the trip runs until it lands: its END is the trip's end.
+  const last=back&&back.endDate?back:ev;
   const start=dayISO(ev.startDate);
-  const end=dayISO(ev.isAllDay?ev.endDate-1:ev.endDate);
+  const end=dayISO(last.isAllDay?last.endDate-1:last.endDate);
   const nights=nightsBetween(start,end);
   if(nights<1||nights>30) return null;
   return {calId:ev.id,title:ev.title||"(untitled)",start,end,nights,
-          hint:(ev.location||"").trim()};
+          hint:(ev.location||"").trim(),...(back?{returnId:back.id}:{})};
+}
+
+/* ── outbound + return: one trip ──
+   A flight is entered as the FLIGHT. "XX100: New York (JFK) → Tokyo Haneda (HND)"
+   covers departure day and arrival day, and the trip home is a second entry,
+   "XX101: Tokyo Haneda (HND) → New York (JFK)" — which, flying east to west, lands
+   the same day it leaves, spans no night, and so was never even read. Packing was
+   sized to the outbound alone: two days of clothes for a three-day trip
+   (user, 2026-12-23).
+
+   The pairing is done HERE, on the phone, from the entries' own text, so the
+   return leg's title goes nowhere new. Two entries are one trip when the later one
+   names at least two of the same three-letter codes as the earlier one IN REVERSE
+   ORDER — JFK→HND then HND→JFK. Reverse order is the test that matters: a
+   commuter flying EWR→ORD every Monday shares both codes with next Monday's
+   flight, and that is two trips out, not one there and back. Anything that does
+   not pair stays exactly as it was. */
+const TRIP_LEG_DAYS=30;
+const legCodes=ev=>[...new Set(`${ev.title||""} ${ev.location||""}`.match(/\b[A-Z]{3}\b/g)||[])];
+function isReturnLeg(out,back){
+  const a=legCodes(out), b=legCodes(back);
+  const shared=a.filter(x=>b.includes(x));
+  if(shared.length<2) return false;
+  return b.filter(x=>shared.includes(x)).join()===[...shared].reverse().join();
+}
+/* {pair: outbound id -> return event, returns: ids that ARE return legs}. Walked
+   in time order and each entry used once, so a return leg is never itself read as
+   the outbound of a trip that runs to the NEXT departure. */
+function pairReturnLegs(events){
+  const evs=(events||[]).filter(e=>e&&e.startDate&&e.endDate).sort((a,b)=>a.startDate-b.startDate);
+  const pair=new Map(), returns=new Set();
+  for(const e of evs){
+    if(returns.has(e.id)||pair.has(e.id)) continue;
+    const back=evs.find(f=>f!==e&&!returns.has(f.id)&&!pair.has(f.id)&&
+      f.startDate>e.startDate&&f.startDate<=e.endDate+TRIP_LEG_DAYS*DAY_MS&&isReturnLeg(e,f));
+    if(back){ pair.set(e.id,back); returns.add(back.id); }
+  }
+  return {pair,returns};
 }
 
 /* The calendars they ticked, as a set of ids — the one allow-list the trip scan and
@@ -3797,10 +3891,16 @@ async function readAllowedInstances(from,to){
 }
 
 async function scanCalendar(){
-  const from=Date.now(), to=from+TRIP_SCAN_DAYS*DAY_MS;
-  const events=await readAllowedEvents(from,to);
+  // Read a leg's width either side of the scan: the return of a trip departing on
+  // day 89 is after the window, and the outbound of a trip already under way is
+  // before it. Only the window itself yields candidates.
+  const now=Date.now();
+  const events=await readAllowedEvents(now-TRIP_LEG_DAYS*DAY_MS,now+(TRIP_SCAN_DAYS+TRIP_LEG_DAYS)*DAY_MS);
+  const {pair,returns}=pairReturnLegs(events);
+  const today=todayISO(), horizon=dayISO(now+TRIP_SCAN_DAYS*DAY_MS);
   const have=new Set(trips.map(t=>t.calId));
-  candidates=events.map(toCandidate).filter(Boolean)
+  candidates=events.filter(e=>!returns.has(e.id)).map(e=>toCandidate(e,pair.get(e.id))).filter(Boolean)
+    .filter(c=>c.end>=today&&c.start<=horizon)
     .filter(c=>!have.has(c.calId)&&!tripsDismissed.includes(c.calId))
     .sort((a,b)=>a.start<b.start?-1:1);
 
@@ -3820,7 +3920,7 @@ async function scanCalendar(){
       decided.added++;
     }else if(v.decision==="skip"){
       tripsDismissed.push(c.calId); decided.skipped++;
-    }else{ still.push(c); decided.asked++; }
+    }else{ still.push({...c, why:v.why||"", guess:v.guess||{}}); decided.asked++; }
   }
   candidates=still;
   if(decided.added||decided.skipped) await saveTrips();
@@ -3872,9 +3972,13 @@ async function geocodeMany(city){
   // Jersey, and a sole result would be auto-picked. Anything that fails the
   // qualifier is kept, but ranked below everything that passes — never dropped, so
   // a qualifier the region table cannot match still leaves something to choose.
-  const hit=uniq.filter(x=>geoPlaceMatches(city,x));
+  // The SAME name ranks above one that merely starts with it, as geocode() tiers
+  // them: asked "Tokyo, Japan", nearest-first put Tōkyō Zan, a mountain in
+  // Niigata, above Tokyo itself (2026-12-23).
+  const exact=uniq.filter(x=>geoPlaceExact(city,x));
+  const hit=uniq.filter(x=>!geoPlaceExact(city,x)&&geoPlaceMatches(city,x));
   const miss=uniq.filter(x=>!geoPlaceMatches(city,x));
-  const ranked=geoNearestFirst(hit).concat(geoNearestFirst(miss));
+  const ranked=geoNearestFirst(exact).concat(geoNearestFirst(hit),geoNearestFirst(miss));
   return (home&&home.lat!=null)
     ? ranked.map(g=>({...g,km:Math.round(haversineKm(home.lat,home.lon,g.lat,g.lon))}))
     : ranked;
@@ -4701,6 +4805,9 @@ function renderTrips(){
         <b>${esc(c.title)}</b><span class="note" style="margin:0">${esc(fmtRange(c.start,c.end))}</span>
       </div>
       ${c.hint?`<div class="note" style="margin:2px 0 0">${esc(c.hint)}</div>`:""}
+      ${c.guess&&(c.guess.city||c.guess.type)?`<div class="note" style="margin:4px 0 0">`+
+        `${[c.guess.city,c.guess.type].filter(Boolean).map(esc).join(" · ")} · ${c.nights+1} days`+
+        `${c.why?` — <span style="color:var(--muted)">asking because ${esc(c.why)}</span>`:""}</div>`:""}
       <div class="row" style="margin-top:8px">
         <button class="primary" data-conf="${esc(c.calId)}">It's a trip →</button>
         <button class="ghost" data-dis="${esc(c.calId)}">Not a trip</button>
@@ -4710,6 +4817,15 @@ function renderTrips(){
 
 /* ── trip confirm sheet ── */
 let tsheet=null; // {trip, isNew, matches[]}
+/* ISO date n calendar days on. Through the Date constructor, not +n*DAY_MS: on the
+   night the clocks go back a day is 25 hours, and midnight plus 24 h is still the
+   same date. */
+const isoAdd=(s,n)=>{const [y,m,d]=s.split("-").map(Number);return dayISO(new Date(y,m-1,d+n).getTime());};
+function paintTripWhen(){
+  const t=tsheet.trip, n=nightsBetween(t.start,t.end)+1;
+  $("tsWhen").textContent=`${fmtRange(t.start,t.end)} · ${n} day${n>1?"s":""}`;
+  $("tsNDays").textContent=n;
+}
 function paintTripSegs(){
   [...$("tsType").children].forEach(b=>b.classList.toggle("on",b.dataset.t===tsheet.trip.type));
   [...$("tsStyles").children].forEach(b=>b.classList.toggle("on",tsheet.trip.styles.includes(b.dataset.s)));
@@ -4719,7 +4835,7 @@ function paintTripSegs(){
 function openTripSheet(trip,isNew,hint){
   tsheet={trip:{...trip,styles:[...(trip.styles||["casual"])]},isNew,matches:[],geo:null};
   $("tsTitle").textContent=isNew?"Confirm trip":"Edit trip";
-  $("tsWhen").textContent=`${fmtRange(trip.start,trip.end)} · ${nightsBetween(trip.start,trip.end)+1} days`;
+  paintTripWhen();
   $("tsCity").value=trip.place?trip.place.split(",")[0]:"";
   // what the city box currently NAMES — see syncCityToGeo
   tsheet.geo=(trip.place&&trip.lat!=null&&trip.lon!=null)
@@ -7733,8 +7849,13 @@ $("candList").onclick=async e=>{
   const conf=e.target.closest("[data-conf]"), dis=e.target.closest("[data-dis]");
   if(conf){
     const c=candidates.find(x=>x.calId===conf.dataset.conf); if(!c) return;
+    const gs=c.guess||{}, type=gs.type||"vacation";
     openTripSheet({id:"trp-"+uuid(),calId:c.calId,title:c.title,start:c.start,end:c.end,
-      type:"vacation",styles:["casual"],notifyDays:2,laundryBefore:false,packed:[]},true,c.hint);
+      type,styles:type==="business"?["smart","casual"]:["casual"],
+      notifyDays:2,laundryBefore:false,packed:[]},true,c.hint);
+    // The model's city goes in the box and is looked up now that the user has
+    // said this IS a trip — one tap on the right match instead of typing it.
+    if(gs.city){ $("tsCity").value=gs.city; findCity(); }
   }else if(dis){
     tripsDismissed.push(dis.dataset.dis);
     candidates=candidates.filter(x=>x.calId!==dis.dataset.dis);
@@ -7797,6 +7918,12 @@ $("tsMinus").onclick=()=>{if(tsheet&&tsheet.trip.notifyDays>0){tsheet.trip.notif
 // capped at 14: past that the fire date falls outside Open-Meteo's forecast window
 // and the push would have to be built from climate normals
 $("tsPlus").onclick=()=>{if(tsheet&&tsheet.trip.notifyDays<14){tsheet.trip.notifyDays++;paintTripSegs();}};
+// Days of clothes moves the END date: the calendar's departure is the one fact the
+// entry gets right. 1–30, the range the server packs for.
+$("tsDayMinus").onclick=()=>{if(tsheet&&nightsBetween(tsheet.trip.start,tsheet.trip.end)>0){
+  tsheet.trip.end=isoAdd(tsheet.trip.end,-1);paintTripWhen();}};
+$("tsDayPlus").onclick=()=>{if(tsheet&&nightsBetween(tsheet.trip.start,tsheet.trip.end)<29){
+  tsheet.trip.end=isoAdd(tsheet.trip.end,1);paintTripWhen();}};
 $("tsFind").onclick=findCity;
 $("tsCity").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();findCity();}});
 $("tsCity").addEventListener("input",syncCityToGeo);

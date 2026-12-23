@@ -31,6 +31,25 @@ def _triage_candidate() -> str:
     return src[start:src.index("\n/* ───────── trips", start)]
 
 
+def _place_triaged() -> str:
+    """The geocode gates, moved out of triageCandidate on 2026-12-23 so the model's
+    country can be tried first as a qualifier ("Tokyo, Japan") and the bare city
+    after. Every gate still applies to whichever name was actually asked."""
+    src = INDEX.read_text()
+    start = src.index("async function placeTriaged(city,country)")
+    return src[start:src.index("\n}\n", start)]
+
+
+def test_the_automatic_path_places_the_city_through_the_gates():
+    """triageCandidate must reach the geocoder only via placeTriaged, and an
+    unplaced answer must ask."""
+    body = _triage_candidate()
+    assert "geocode(" not in body.replace("placeTriaged(", ""), \
+        "triageCandidate must not geocode around the gates in placeTriaged"
+    assert re.search(r'placeTriaged\(t\.city,t\.country\);\s*if\(!placed\.g\)\s*return\s*\{decision:"ask"', body), \
+        "a city placeTriaged could not place must be asked about"
+
+
 def test_the_server_still_returns_the_confidence_the_phone_gates_on():
     """A field the caller depends on cannot quietly stop being emitted."""
     src = LLM.read_text()
@@ -65,8 +84,8 @@ def test_a_geocode_that_answers_a_different_place_is_refused():
     Frankfurt (Oder) is 500 km from Frankfurt am Main, York New Salem is not York.
     A human reading a typed-city answer can see which; nobody is reading this one.
     """
-    body = _triage_candidate()
-    assert "geoPlaceExact(t.city,g)" in body, \
+    body = _place_triaged()
+    assert "geoPlaceExact(asked,g)" in body, \
         "the geocoded place is never compared, strictly, with what we asked"
     # What is forbidden is the loose test being the GATE on the geocoder's answer.
     # `geoPlaceMatches(t.city, g)` would approve Cambridge, Massachusetts for
@@ -74,15 +93,16 @@ def test_a_geocode_that_answers_a_different_place_is_refused():
     # it is far. Comparing the model's city with a place the USER TAUGHT is a
     # different question with no geocoder in it: a miss there sends the city down
     # this same strict road, it does not approve anything (2026-08-24).
-    assert "geoPlaceMatches(t.city,g)" not in body.replace(" ", ""), \
+    assert "geoPlaceMatches(asked,g)" not in body.replace(" ", ""), \
         "the geocoder's answer must not be approved by the loose test"
-    assert "geoNameMatches(t.city" not in body, \
+    assert "geoNameMatches(" not in body, \
         "the automatic path must not fall back on a head-only test"
-    ask = body.index("geoPlaceExact(t.city,g)")
-    # Generous window: the branch carries an explanatory comment between the test
-    # and the return, and a tight window fails on prose rather than on behaviour.
-    assert 'decision:"ask"' in body[ask:ask + 600], \
+    ask = body.index("geoPlaceExact(asked,g)")
+    # A mismatch moves on to the next name or ends with no `g` — which
+    # triageCandidate turns into an ask (pinned above). It never returns the place.
+    assert re.search(r"if\(!geoPlaceExact\(asked,g\)\)\s*continue;", body), \
         "a mismatch must degrade to asking, never to skipping or trusting"
+    assert "return {g,asked}" in body[ask:], "only a place that passed may be returned"
     # The reason must NOT name the place that came back. The geocoder resolves codes
     # out of an airport table, so quoting it prints "Petropavl, North Kazakhstan" —
     # which reads as the app proposing Kazakhstan. That message, not the trip logic,
@@ -172,8 +192,8 @@ def test_a_building_code_never_reaches_the_geocoder():
     src = INDEX.read_text()
     # The gate is the strict NAME test: PPK comes back named Petropavl, and a place
     # that is not the place we asked about has not been placed.
-    body = _triage_candidate()
-    assert "geoPlaceExact(t.city,g)" in body, \
+    body = _place_triaged()
+    assert "geoPlaceExact(asked,g)" in body, \
         "nothing checks that the geocoder answered the name it was asked"
 
     # No SHAPE rule, in either direction. `[A-Z0-9]{2,4}` refuses a pasted "ROME";

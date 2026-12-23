@@ -666,6 +666,14 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
     ev(`stayCountry("Boston", ["1 Main St, Boston, MA 02110, USA"])`) === "United States");
   check("a hotel in another city first does not stop the search",
     ev(`stayCountry("Tokyo", [${JSON.stringify(OSAKA.location)}, ${JSON.stringify(HOTEL.location)}])`) === "Japan");
+  check("a Japanese country name goes to the geocoder in English",
+    ev(`stayCountry("Tokyo", ["1-2-3 Example-cho, Minato-ku, Tokyo 105-0000, 日本"])`) === "Japan");
+  const NEPAL_BOOKING = { ...HOTEL, id: "npl", location: "Ward 1, Tokyo, Nepal" };
+  device([OUT, NEPAL_BOOKING, HOTEL, BACK], { ...TRIAGE, country: null });
+  ev(`tripsRejected = ["npl"];`);
+  d = await ev("scanCalendar()");
+  check("a booking the user rejected is no evidence: the real hotel decides",
+    ev("trips.length") === 1 && Math.abs(ev("trips[0].lat") - 35.69) < 0.1, ev("trips"));
   const HOTEL_LATER = { ...HOTEL, id: "late", startDate: HOTEL.startDate + 10 * DAY, endDate: HOTEL.endDate + 10 * DAY };
   device([OUT, HOTEL_LATER, BACK], { ...TRIAGE, country: null });
   d = await ev("scanCalendar()");

@@ -3660,22 +3660,24 @@ const guessType=t=>t&&(t.type==="business"||t.type==="vacation")?t.type:"";
    The city must appear in the address as a whole word, before the country: a
    hotel in Osaka does not make a Tokyo flight's Tokyo Japanese by accident. */
 // Every country's name, in English and Japanese, from the platform's own region
-// list: the last part of an address counts only if it IS a country (review: a
-// venue name, "Example Conference Center", was taken for one).
+// list, mapped to its ENGLISH name — what the geocoder answers in. The last part of
+// an address counts only if it IS a country (review: a venue name, "Example
+// Conference Center", was taken for one), and "日本" goes out as "Japan" (review:
+// left Japanese it could never match the geocoder's English answer).
 let KNOWN_COUNTRIES=null;
-function isCountryName(v){
+function countryInEnglish(v){
   if(!KNOWN_COUNTRIES){
-    KNOWN_COUNTRIES=new Set(Object.keys(GEO_COUNTRY_ALIAS));
+    KNOWN_COUNTRIES=new Map(Object.entries(GEO_COUNTRY_ALIAS));
     try{
-      const names=["en","ja"].map(l=>new Intl.DisplayNames([l],{type:"region"}));
-      const A=65;
+      const en=new Intl.DisplayNames(["en"],{type:"region"}), ja=new Intl.DisplayNames(["ja"],{type:"region"});
       for(let a=0;a<26;a++) for(let b=0;b<26;b++){
-        const code=String.fromCharCode(A+a,A+b);
-        for(const n of names){ const x=n.of(code); if(x&&x!==code) KNOWN_COUNTRIES.add(x.normalize("NFKC").toLowerCase()); }
+        const code=String.fromCharCode(65+a,65+b), name=en.of(code);
+        if(!name||name===code) continue;
+        for(const x of [name,ja.of(code)]) if(x&&x!==code) KNOWN_COUNTRIES.set(x.normalize("NFKC").toLowerCase(),name);
       }
     }catch(e){ /* no region list: only the aliases count — fewer answers, never wrong ones */ }
   }
-  return KNOWN_COUNTRIES.has(String(v||"").normalize("NFKC").trim().toLowerCase());
+  return KNOWN_COUNTRIES.get(String(v||"").normalize("NFKC").trim().toLowerCase())||"";
 }
 function stayCountry(city,stays){
   const want=String(city||"").normalize("NFKC").trim().toLowerCase();
@@ -3683,14 +3685,14 @@ function stayCountry(city,stays){
   for(const loc of stays||[]){
     const parts=String(loc).normalize("NFKC").split(",").map(x=>x.trim()).filter(Boolean);
     if(parts.length<2) continue;
-    const country=parts[parts.length-1];
-    if(!isCountryName(country)) continue;
+    const country=countryInEnglish(parts[parts.length-1]);
+    if(!country) continue;
     // The city must BE one of the address's parts, once a postcode is taken off
     // ("Tokyo 105-0021" is Tokyo); a street or venue that merely contains the
     // word ("12 Tokyo Road, Kathmandu, Nepal") is not (review).
     const locality=parts.slice(0,-1).some(x=>
       x.split(/\s+/).filter(w=>!/\d/.test(w)).join(" ").toLowerCase()===want);
-    if(locality) return geoCountryName(country);
+    if(locality) return country;
   }
   return "";
 }
@@ -4096,7 +4098,10 @@ async function scanCalendar(){
     if(!c||c.end<today||c.start>horizon) continue;
     // Addresses of what else is in the calendar during the trip — the hotel. Used
     // for the country only, kept on the phone, and not saved with the card.
-    const stays=evs.filter(x=>x.id!==e.id&&(!back||x.id!==back.id)&&x.location&&x.startDate&&x.endDate&&
+    // Not a booking the user said no to: a cancelled hotel left in the calendar is
+    // no evidence of where this trip goes (review).
+    const stays=evs.filter(x=>x.id!==e.id&&(!back||x.id!==back.id)&&!tripsRejected.includes(x.id)&&
+      x.location&&x.startDate&&x.endDate&&
       dayISO(x.startDate)<=c.end&&legEnd(x)>=c.start).map(x=>String(x.location));
     let v=await triageCandidate({...c,stays});
     // Unclear which way it flies: ask, and hold nothing back — if this is really

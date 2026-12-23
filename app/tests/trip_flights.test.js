@@ -638,6 +638,57 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("a return moved past 30 nights is not followed",
     ev("trips[0].end") === isoOf(BACK.endDate), ev("trips"));
 
+  console.log("\n--- 23. the hotel booked during the trip says which Tokyo -------");
+  // A fictional hotel, shaped like a real booking's calendar entry.
+  const HOTEL = { id: "htl", calendarId: "c1", isAllDay: false, title: "Tokyo hotel: Example Inn",
+    location: "1-2-3 Example-cho, Minato-ku, Tokyo 105-0000, Japan",
+    startDate: DAY0 + DAY + 1 * H, endDate: DAY0 + DAY + 21 * H };
+  device([OUT, HOTEL, BACK], { ...TRIAGE, country: null });
+  d = await ev("scanCalendar()");
+  check("no country from the model, but the hotel's address: the trip adds itself",
+    ev("trips.length") === 1 && Math.abs(ev("trips[0].lat") - 35.69) < 0.1 && ev("candidates.length") === 0,
+    [ev("trips"), ev("candidates")]);
+  check("…and the address never leaves the phone",
+    !JSON.stringify(ev("globalThis.__triaged")).includes("Example-cho") &&
+    !JSON.stringify(ev("globalThis.__geoAsked")).includes("Example-cho"), ev("globalThis.__geoAsked"));
+  const OSAKA = { ...HOTEL, id: "osk", location: "4-5-6 Example-dori, Kita-ku, Osaka 530-0000, Japan" };
+  device([OUT, OSAKA, BACK], { ...TRIAGE, country: null });
+  d = await ev("scanCalendar()");
+  check("a hotel in another city says nothing about this Tokyo: it still asks",
+    ev("trips.length") === 0 && ev("candidates.length") === 1, ev("trips"));
+  check("…and the address is not saved with the card",
+    !JSON.stringify(ev("candidates")).includes("Example-dori"), ev("candidates"));
+  check("a street that only contains the city's name is not the city",
+    ev(`stayCountry("Tokyo", ["12 Tokyo Road, Kathmandu, Nepal"])`) === "");
+  check("a venue in last place is not a country, and the next address is still read",
+    ev(`stayCountry("Tokyo", ["Tokyo, Example Conference Center", ${JSON.stringify(HOTEL.location)}])`) === "Japan");
+  check("a US address: the state and ZIP part is not the city, USA is a country",
+    ev(`stayCountry("Boston", ["1 Main St, Boston, MA 02110, USA"])`) === "United States");
+  check("a hotel in another city first does not stop the search",
+    ev(`stayCountry("Tokyo", [${JSON.stringify(OSAKA.location)}, ${JSON.stringify(HOTEL.location)}])`) === "Japan");
+  check("a Japanese country name goes to the geocoder in English",
+    ev(`stayCountry("Tokyo", ["1-2-3 Example-cho, Minato-ku, Tokyo 105-0000, 日本"])`) === "Japan");
+  const NEPAL_BOOKING = { ...HOTEL, id: "npl", location: "Ward 1, Tokyo, Nepal" };
+  device([OUT, NEPAL_BOOKING, HOTEL, BACK], { ...TRIAGE, country: null });
+  ev(`tripsRejected = ["npl"];`);
+  d = await ev("scanCalendar()");
+  check("a booking the user rejected is no evidence: the real hotel decides",
+    ev("trips.length") === 1 && Math.abs(ev("trips[0].lat") - 35.69) < 0.1, ev("trips"));
+  device([OUT, NEPAL_BOOKING, HOTEL, BACK], { ...TRIAGE, country: null });
+  d = await ev("scanCalendar()");
+  check("two bookings in two countries' Tokyo: it asks",
+    ev("trips.length") === 0 && ev("candidates.length") === 1, ev("trips"));
+  const BEFORE = { ...NEPAL_BOOKING, id: "bef", startDate: OUT.startDate - 2 * H, endDate: OUT.startDate - 1.75 * H };
+  device([OUT, BEFORE, HOTEL, BACK], { ...TRIAGE, country: null });
+  d = await ev("scanCalendar()");
+  check("an appointment that ends before take-off is not part of the trip",
+    ev("trips.length") === 1 && Math.abs(ev("trips[0].lat") - 35.69) < 0.1, ev("trips"));
+  const HOTEL_LATER = { ...HOTEL, id: "late", startDate: HOTEL.startDate + 10 * DAY, endDate: HOTEL.endDate + 10 * DAY };
+  device([OUT, HOTEL_LATER, BACK], { ...TRIAGE, country: null });
+  d = await ev("scanCalendar()");
+  check("a hotel outside the trip's dates is not this trip's",
+    ev("trips.length") === 0, ev("trips"));
+
   console.log("\n--- 10. the picker offers each place once -----------------------");
   ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);
   const nyc = await ev(`geocodeMany("NYC")`);

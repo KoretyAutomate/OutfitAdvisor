@@ -1998,7 +1998,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.67";
+const WEB_BUILD="1.68";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -3649,6 +3649,57 @@ async function placeTriaged(city,country){
    Never coordinates: nothing here was placed unattended, and the sheet looks the
    name up only once the user has said it is a trip. */
 const guessType=t=>t&&(t.type==="business"||t.type==="vacation")?t.type:"";
+/* Where you SLEEP says where you are going (user, 2026-12-23: "It should read it
+   based on the hotel reservations"). A flight's location is the airport it leaves
+   from; the hotel booked inside the trip carries a full address —
+   "2-14-24 Higashi-Shimbashi, Minato-ku, Tokyo 105-0021, Japan" — whose last part
+   is the country. So when the model names a city but no country, an event during
+   the trip whose address names that same city settles WHICH Tokyo, and the
+   villages in Papua New Guinea and Nepal stop being a question. Read on the phone
+   only: no address is sent anywhere; the geocoder still sees "Tokyo, Japan".
+   The city must appear in the address as a whole word, before the country: a
+   hotel in Osaka does not make a Tokyo flight's Tokyo Japanese by accident. */
+// Every country's name, in English and Japanese, from the platform's own region
+// list, mapped to its ENGLISH name — what the geocoder answers in. The last part of
+// an address counts only if it IS a country (review: a venue name, "Example
+// Conference Center", was taken for one), and "日本" goes out as "Japan" (review:
+// left Japanese it could never match the geocoder's English answer).
+let KNOWN_COUNTRIES=null;
+function countryInEnglish(v){
+  if(!KNOWN_COUNTRIES){
+    KNOWN_COUNTRIES=new Map(Object.entries(GEO_COUNTRY_ALIAS));
+    try{
+      const en=new Intl.DisplayNames(["en"],{type:"region"}), ja=new Intl.DisplayNames(["ja"],{type:"region"});
+      for(let a=0;a<26;a++) for(let b=0;b<26;b++){
+        const code=String.fromCharCode(65+a,65+b), name=en.of(code);
+        if(!name||name===code) continue;
+        for(const x of [name,ja.of(code)]) if(x&&x!==code) KNOWN_COUNTRIES.set(x.normalize("NFKC").toLowerCase(),name);
+      }
+    }catch(e){ /* no region list: only the aliases count — fewer answers, never wrong ones */ }
+  }
+  return KNOWN_COUNTRIES.get(String(v||"").normalize("NFKC").trim().toLowerCase())||"";
+}
+function stayCountry(city,stays){
+  const want=String(city||"").normalize("NFKC").trim().toLowerCase();
+  if(!want) return "";
+  // Every booking that names this city is read, and they must AGREE: a Tokyo in
+  // Nepal and a Tokyo in Japan during one trip is a question, not whichever the
+  // calendar listed first (review).
+  const found=new Set();
+  for(const loc of stays||[]){
+    const parts=String(loc).normalize("NFKC").split(",").map(x=>x.trim()).filter(Boolean);
+    if(parts.length<2) continue;
+    const country=countryInEnglish(parts[parts.length-1]);
+    if(!country) continue;
+    // The city must BE one of the address's parts, once a postcode is taken off
+    // ("Tokyo 105-0021" is Tokyo); a street or venue that merely contains the
+    // word ("12 Tokyo Road, Kathmandu, Nepal") is not (review).
+    const locality=parts.slice(0,-1).some(x=>
+      x.split(/\s+/).filter(w=>!/\d/.test(w)).join(" ").toLowerCase()===want);
+    if(locality) found.add(country);
+  }
+  return found.size===1?[...found][0]:"";
+}
 function guessOf(t){
   const city=String(t.city||"").trim();
   const country=geoCountryName(t.country);
@@ -3710,6 +3761,10 @@ async function triageCandidate(c){
   }
 
   if(!t.isTrip) return {decision:"skip", why:t.reason||"not travel"};
+  // No country from the model (or an older server): a booking during the trip may say.
+  if(t.city&&!geoCountryName(t.country)){
+    const sc=stayCountry(t.city,c.stays); if(sc) t={...t,country:sc};
+  }
   // The city checks are for a destination we do NOT know. With a taught code we do:
   // the model is being asked only whether this is travel, and it routinely returns
   // no city for "BOS OFF" precisely because it can see that is an office code and
@@ -4045,7 +4100,18 @@ async function scanCalendar(){
     const back=e.startDate>=isoMs(today)?findReturnLeg(e,evs,claimed):null;
     const c=toCandidate(e,back);
     if(!c||c.end<today||c.start>horizon) continue;
-    let v=await triageCandidate(c);
+    // Addresses of what else is in the calendar during the trip — the hotel. Used
+    // for the country only, kept on the phone, and not saved with the card.
+    // Not a booking the user said no to: a cancelled hotel left in the calendar is
+    // no evidence of where this trip goes (review).
+    // Timed entries must fall between take-off and landing home — an appointment
+    // that ends before the flight leaves is at home (review); all-day ones by date.
+    const away0=e.startDate, away1=(back||e).endDate;
+    const stays=evs.filter(x=>x.id!==e.id&&(!back||x.id!==back.id)&&!tripsRejected.includes(x.id)&&
+      x.location&&x.startDate&&x.endDate&&
+      (x.isAllDay?dayISO(x.startDate)<=c.end&&legEnd(x)>=c.start:x.startDate<away1&&x.endDate>away0))
+      .map(x=>String(x.location));
+    let v=await triageCandidate({...c,stays});
     // Unclear which way it flies: ask, and hold nothing back — if this is really
     // a flight home, the "return" it was paired with is the next trip out. Judged
     // whatever the triage said: an entry asked about for another reason (no home,

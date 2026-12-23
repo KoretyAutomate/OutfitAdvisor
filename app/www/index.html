@@ -4921,6 +4921,15 @@ function renderTrips(){
     </div>`).join(""):"";
 }
 
+/* Removing a trip is the user's no to BOTH its flights. Recording only the way
+   out left the way home unowned, and the next scan paired it with a later
+   departure — a trip to the home airport, and the real trip lost (review). */
+function rejectTripLegs(t){
+  for(const id of [t.calId,t.returnId]) if(id){
+    if(!tripsDismissed.includes(id)) tripsDismissed.push(id);
+    if(!tripsRejected.includes(id)) tripsRejected.push(id);
+  }
+}
 /* May this entry NOT be this trip's return? Another saved trip flies on it, or the
    user said it is "Not a trip". */
 const returnClaimed=(id,selfId)=>tripsRejected.includes(id)||
@@ -8018,7 +8027,7 @@ $("tripList").onclick=e=>{
       cancelTrip(t);
       // The calendar event outlives the trip too: without dismissing it, the very
       // next scan judges it afresh and can put the same trip straight back.
-      if(t.calId){ tripsDismissed.push(t.calId); tripsRejected.push(t.calId); }
+      rejectTripLegs(t);
       trips=trips.filter(x=>x.id!==t.id);
     }
     staleTripNote="";
@@ -8103,8 +8112,7 @@ $("tsDel").onclick=async()=>{
   // leaves the event in neither `trips` nor `tripsDismissed`, so the very next scan
   // judges it afresh and auto-adds the same trip back — Delete would hold only
   // until the next scan. Record the dismissal so the decision sticks (2026-08-20).
-  if(t.calId&&!tripsDismissed.includes(t.calId)) tripsDismissed.push(t.calId);
-  if(t.calId&&!tripsRejected.includes(t.calId)) tripsRejected.push(t.calId);
+  rejectTripLegs(t);
   candidates=candidates.filter(c=>c.calId!==t.calId);
   await saveTrips(); closeTripSheet(); toast("Trip removed");
 };

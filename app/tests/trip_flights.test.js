@@ -496,6 +496,25 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("a rejected reverse flight does not turn the next trip into a question",
     d.added === 1 && ev("trips[0].calId") === "xx100", [d, ev("candidates").map(c => c.why)]);
 
+  console.log("\n--- 16. deleting a paired trip lets go of both flights -----------");
+  const NEXT_OUT = { ...OUT, id: "next-out", startDate: BACK.startDate + 6 * DAY, endDate: BACK.endDate + 7 * DAY };
+  const NEXT_BACK = { ...BACK, id: "next-back", startDate: BACK.startDate + 12 * DAY, endDate: BACK.endDate + 12 * DAY };
+  for (const how of ["tsDel", "data-drop"]) {
+    device([OUT, BACK, NEXT_OUT, NEXT_BACK], byTitle);
+    ev(`home = {label:"Albany, New York",postal:"",lat:42.7,lon:-73.8};
+        trips = [{id:"del",calId:"xx100",returnId:"xx101",title:"t",start:"${isoOf(OUT.startDate)}",end:"${isoOf(BACK.endDate)}",
+          lat:35.7,lon:139.7,place:"Tokyo",type:"business",styles:["smart"],notifyDays:2,packed:[],
+          ${how === "data-drop" ? "needsReview:true," : ""}}]; renderTrips();`);
+    if (how === "tsDel") { ev(`openTripSheet(trips[0], false, "")`); doc.getElementById("tsDel").click(); }
+    else doc.querySelector('#tripList [data-drop="del"]').click();
+    await drain(20);
+    d = await ev("scanCalendar()");
+    check(`${how === "tsDel" ? "Delete" : "Remove"}: the deleted trip's return invents no trip, and the next one is kept`,
+      !ev("trips").some(t => /New York/.test(t.place || "")) &&
+      ev("trips").some(t => t.calId === "next-out" && t.end === isoOf(NEXT_BACK.endDate)),
+      [ev("trips").map(t => [t.calId, t.place, t.end]), ev("candidates").map(c => c.calId)]);
+  }
+
   console.log("\n--- 10. the picker offers each place once -----------------------");
   ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);
   const nyc = await ev(`geocodeMany("NYC")`);

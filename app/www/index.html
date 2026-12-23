@@ -3865,8 +3865,10 @@ function isReturnLeg(out,back){
    anchors itself: a trip is saved before it departs, so the next one is clear. */
 function wayHomeOrOut(e,events,taken){
   const win=TRIP_LEG_DAYS*DAY_MS;
+  // A flight the user rejected (cancelled, left in the calendar) is no evidence of
+  // anything. An automatic skip still is: it may be a real flight home.
   return (events||[]).some(p=>p.startDate<e.startDate&&p.startDate>=e.startDate-win&&
-    isReturnLeg(p,e)&&!taken.has(p.id));
+    isReturnLeg(p,e)&&!taken.has(p.id)&&!tripsRejected.includes(p.id));
 }
 /* The search STOPS at the next departure on the same route: two JFK→HND trips a
    fortnight apart, the first with no return entered (or one landing at EWR), must
@@ -4919,8 +4921,10 @@ function renderTrips(){
     </div>`).join(""):"";
 }
 
-/* Does some OTHER saved trip already fly on this calendar entry? */
-const returnClaimed=(id,selfId)=>trips.some(t=>t.id!==selfId&&(t.calId===id||t.returnId===id));
+/* May this entry NOT be this trip's return? Another saved trip flies on it, or the
+   user said it is "Not a trip". */
+const returnClaimed=(id,selfId)=>tripsRejected.includes(id)||
+  trips.some(t=>t.id!==selfId&&(t.calId===id||t.returnId===id));
 
 /* ── trip confirm sheet ── */
 let tsheet=null; // {trip, isNew, matches[]}
@@ -6877,8 +6881,10 @@ async function load(){
     lastWash=lw&&Number.isFinite(lw.at)&&Array.isArray(lw.wears)&&Array.isArray(lw.loads)?lw:null; }
   catch(e){ lastWash=null; }
   try{ trips=JSON.parse(await prefGet("oa.trips","[]"))||[]; }catch(e){ trips=[]; }
-  try{ tripsDismissed=JSON.parse(await prefGet("oa.tripsDismissed","[]"))||[]; }catch(e){ tripsDismissed=[]; }
-  try{ tripsRejected=JSON.parse(await prefGet("oa.tripsRejected","[]"))||[]; }catch(e){ tripsRejected=[]; }
+  // Read together: one wait, not two, so start-up is no longer for the second list.
+  const [dRaw,rRaw]=await Promise.all([prefGet("oa.tripsDismissed","[]"),prefGet("oa.tripsRejected","[]")]);
+  try{ tripsDismissed=JSON.parse(dRaw)||[]; }catch(e){ tripsDismissed=[]; }
+  try{ tripsRejected=JSON.parse(rRaw)||[]; }catch(e){ tripsRejected=[]; }
   await flagTripsFoundUnderOldRules();
   // thermal calibration — written by this page AND by the native FeedbackReceiver,
   // so re-read it on every load rather than trusting the in-memory copy.
@@ -7983,6 +7989,11 @@ $("candList").onclick=async e=>{
     if(gs.city){ $("tsCity").value=gs.city; findCity(); }
   }else if(dis){
     tripsDismissed.push(dis.dataset.dis); tripsRejected.push(dis.dataset.dis);
+    // A card that had proposed this flight as its return ends with its own flight again.
+    for(const c of candidates) if(c.returnId===dis.dataset.dis){
+      if(c.soloEnd){ c.end=c.soloEnd; c.nights=nightsBetween(c.start,c.end); }
+      delete c.returnId; delete c.soloEnd;
+    }
     candidates=candidates.filter(x=>x.calId!==dis.dataset.dis);
     await saveTrips(); toast("Won't suggest that one again");
   }

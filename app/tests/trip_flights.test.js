@@ -474,6 +474,28 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("'Not a trip' is remembered as the user's rejection",
     ev("tripsRejected").includes("xx100") && ev("tripsDismissed").includes("xx100"), ev("tripsRejected"));
 
+  console.log("\n--- 15. the user's no is honoured everywhere ----------------------");
+  // Both shown (direction unclear, home unset): the user rejects the return card.
+  device([OUT, BACK], TRIAGE);
+  ev(`home = null; candidates = [toCandidate(${JSON.stringify(OUT)}, ${JSON.stringify(BACK)}),
+       toCandidate(${JSON.stringify(BACK)}, {...${JSON.stringify(BACK)}, id:"x", endDate:${BACK.endDate + 2 * DAY}})];
+     renderTrips();`);
+  doc.querySelector('#candList [data-dis="xx101"]').click(); await drain(10);
+  check("rejecting the proposed return shortens the outbound's card back to its own flight",
+    ev("candidates[0].end") === isoOf(OUT.endDate) && !ev("candidates[0].returnId"), ev("candidates[0]"));
+  ev(`candidates[0].returnId = "xx101"; candidates[0].soloEnd = "${isoOf(OUT.endDate)}"; renderTrips();`);
+  doc.querySelector('#candList [data-conf="xx100"]').click(); await drain(20);
+  check("…and confirming the outbound never adopts the rejected flight",
+    !ev("tsheet.trip.returnId") && ev("tsheet.trip.end") === isoOf(OUT.endDate), ev("tsheet.trip"));
+  ev("closeTripSheet();");
+  // A rejected reverse flight is not evidence that the next departure flies home.
+  const CANCELLED = { ...ORPHAN, id: "cancelled" };
+  device([CANCELLED, OUT, BACK], TRIAGE);
+  ev(`tripsRejected = ["cancelled"]; tripsDismissed = ["cancelled"];`);
+  d = await ev("scanCalendar()");
+  check("a rejected reverse flight does not turn the next trip into a question",
+    d.added === 1 && ev("trips[0].calId") === "xx100", [d, ev("candidates").map(c => c.why)]);
+
   console.log("\n--- 10. the picker offers each place once -----------------------");
   ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);
   const nyc = await ev(`geocodeMany("NYC")`);

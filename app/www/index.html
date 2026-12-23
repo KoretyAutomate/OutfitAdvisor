@@ -3864,7 +3864,15 @@ function isReturnLeg(out,back){
    does settle it is a trip already saved: its recorded return IS a return. So an
    earlier reversed flight that is a saved trip's return leaves `e` a new trip;
    any other means ask — which loses nothing and invents nothing. Normal use
-   anchors itself: a trip is saved before it departs, so the next one is clear. */
+   anchors itself: a trip is saved before it departs, so the next one is clear.
+   KNOWN LIMITATION, ACCEPTED BY THE OWNER (2026-12-23): with NO earlier flight at
+   all — the way out was never entered — a flight home followed within 30 days by
+   a departure on the reversed route reads as a way out, and from a home >100 km
+   from that airport the pair can become an invented trip that consumes the real
+   departure. The calendar text cannot say which end of a route is home; the fix
+   (an offline airport-location table, to compare each end with home) was offered
+   and declined for now. Asking whenever no earlier flight exists would send every
+   first trip back to the user, which is the effort this change exists to remove. */
 function wayHomeOrOut(e,events,taken){
   const win=TRIP_LEG_DAYS*DAY_MS;
   // A flight the user rejected (cancelled, left in the calendar) is no evidence of

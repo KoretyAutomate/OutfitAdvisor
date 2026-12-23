@@ -3842,6 +3842,21 @@ function isReturnLeg(out,back){
 /* The return leg of `e` among `events`, or null. Only a pair that still makes a
    trip of at most 30 nights counts: one that would be too long is not a pair, so
    the outbound is judged on its own as it always was instead of vanishing with it. */
+/* Is `e` possibly somebody's way HOME rather than a new trip out?
+   "Flew HND→JFK, now flying JFK→HND" is either a return followed by the next trip,
+   or a trip under way and its flight home — and nothing in the text or the dates
+   says which (pre-push review, 2026-12-23). Only one thing does: whether that
+   earlier flight is itself explained as the RETURN of a still earlier one (or of a
+   saved trip). If it is, `e` starts a new trip. If not, the app does not guess
+   either way — the trip is asked about, which loses nothing and invents nothing.
+   One level deep on purpose: back-to-back trips are explained by the look-back,
+   and anything murkier is exactly what a question is for. */
+function wayHomeOrOut(e,events,taken){
+  const win=TRIP_LEG_DAYS*DAY_MS;
+  const before=(x,y)=>x.startDate<y.startDate&&x.startDate>=y.startDate-win;
+  return (events||[]).some(p=>before(p,e)&&isReturnLeg(p,e)&&!taken.has(p.id)&&
+    !(events||[]).some(q=>before(q,p)&&isReturnLeg(q,p)));
+}
 /* The search STOPS at the next departure on the same route: two JFK→HND trips a
    fortnight apart, the first with no return entered (or one landing at EWR), must
    not hand the first the SECOND trip's return — that spans the days at home and
@@ -3913,11 +3928,13 @@ async function readAllowedInstances(from,to){
 }
 
 async function scanCalendar(){
-  // Read a leg's width either side of the scan: the return of a trip departing on
-  // day 89 is after the window, and the outbound of a trip already under way is
-  // before it. Only the window itself yields candidates.
+  // Read past the window both ways: the return of a trip departing on day 89 is
+  // after it. Before it, TWO legs' width: a return in the last 30 days belongs to
+  // a trip of at most 30 nights, so its outbound is in what is read, and the
+  // return is then known to be a return rather than the start of a trip.
+  // Only the window itself yields candidates.
   const now=Date.now();
-  const events=await readAllowedEvents(now-TRIP_LEG_DAYS*DAY_MS,now+(TRIP_SCAN_DAYS+TRIP_LEG_DAYS)*DAY_MS);
+  const events=await readAllowedEvents(now-2*TRIP_LEG_DAYS*DAY_MS,now+(TRIP_SCAN_DAYS+TRIP_LEG_DAYS)*DAY_MS);
   const today=todayISO(), horizon=dayISO(now+TRIP_SCAN_DAYS*DAY_MS);
   const evs=events.filter(e=>e&&e.startDate&&e.endDate).sort((a,b)=>a.startDate-b.startDate);
   const have=new Set(trips.map(t=>t.calId));
@@ -3938,13 +3955,22 @@ async function scanCalendar(){
   // local is dismissed silently; only the genuinely ambiguous ones are still
   // shown, which is what the confirm step was actually for.
   const decided={added:0, skipped:0, asked:0};
-  const still=[];
+  const still=[], pending=new Set();
   for(const e of evs){
     if(have.has(e.id)||taken.has(e.id)||tripsDismissed.includes(e.id)) continue;
-    const back=findReturnLeg(e,evs,taken);
+    if(pending.has(e.id)) continue;    // the return of a trip being asked about
+    // Pairing looks FORWARD only, from a departure today or later. A flight
+    // already flown cannot be shown to be the way out rather than the way home.
+    const back=e.startDate>=isoMs(today)?findReturnLeg(e,evs,taken):null;
     const c=toCandidate(e,back);
     if(!c||c.end<today||c.start>horizon) continue;
-    const v=await triageCandidate(c);
+    let v=await triageCandidate(c);
+    // Unclear which way it flies: ask, and hold nothing back — if this is really
+    // a flight home, the "return" it was paired with is the next trip out.
+    const unclear=v.decision==="trip"&&wayHomeOrOut(e,evs,taken);
+    if(unclear)
+      v={decision:"ask", why:"the flight before it flew this route the other way — is this the way out?",
+         guess:{type:v.type==="business"?"business":"vacation",city:v.city}};
     if(v.decision==="trip"){
       trips.push({id:"trp-"+uuid(),calId:c.calId,title:c.title,start:c.start,end:c.end,
         lat:v.lat,lon:v.lon,tz:v.tz||"",place:v.place||v.city,type:v.type,
@@ -3954,14 +3980,17 @@ async function scanCalendar(){
       if(back) taken.add(back.id);
       decided.added++;
     }else if(v.decision==="skip"){
-      /* Not remembered when this entry flies an EARLIER entry's route backwards: it
-         is a return leg, judged "a trip home" because its own trip is still open
-         (asked about, not yet confirmed). Dismissing it would make the dismissed
-         list — which pairing honours as the user's "Not a trip" — lose that trip
-         its return for good. It is only re-judged next scan, and costs one call. */
+      // A flight that reverses an earlier one may be some trip's way home, judged
+      // "a trip to home" here. Remembering that as dismissed would make pairing —
+      // which honours dismissals as the user's own "Not a trip" — refuse it to that
+      // trip for good. Skipped this scan only; judged again next time.
       if(!evs.some(p=>p.startDate<e.startDate&&isReturnLeg(p,e))) tripsDismissed.push(c.calId);
       decided.skipped++;
-    }else{ still.push({...c, why:v.why||"", guess:v.guess||{}}); decided.asked++; }
+    }else{
+      // Its return rides with it: shown once, on this card, never as a trip of its own.
+      if(back&&!unclear) pending.add(back.id);
+      still.push({...c, why:v.why||"", guess:v.guess||{}}); decided.asked++;
+    }
   }
   candidates=still;
   if(decided.added||decided.skipped) await saveTrips();
@@ -7892,6 +7921,11 @@ $("candList").onclick=async e=>{
   const conf=e.target.closest("[data-conf]"), dis=e.target.closest("[data-dis]");
   if(conf){
     const c=candidates.find(x=>x.calId===conf.dataset.conf); if(!c) return;
+    // A leg some saved trip already flies home on is not a second trip.
+    if(trips.some(t=>t.returnId===c.calId)){
+      candidates=candidates.filter(x=>x.calId!==c.calId); renderTrips();
+      toast("That flight is already part of a trip"); return;
+    }
     const gs=c.guess||{}, type=gs.type||"vacation";
     openTripSheet({id:"trp-"+uuid(),calId:c.calId,title:c.title,start:c.start,end:c.end,
       ...(c.returnId?{returnId:c.returnId}:{}),
@@ -7990,7 +8024,8 @@ $("tsSave").onclick=async()=>{
   // re-scanning would not bring them back.
   delete t.auto;
   if(idx>=0) trips[idx]=t; else trips.push(t);
-  candidates=candidates.filter(c=>c.calId!==t.calId);
+  // Its return leg is part of this trip now, not a candidate of its own.
+  candidates=candidates.filter(c=>c.calId!==t.calId&&(!t.returnId||c.calId!==t.returnId));
   await saveTrips();
   const armed=await armTrip(t);
   closeTripSheet();

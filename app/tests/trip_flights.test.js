@@ -236,11 +236,41 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   device([ORPHAN, OUT, BACK], byTitle);
   ev(`readAllowedEvents = async () => ${JSON.stringify([ORPHAN, OUT, BACK])};`);
   d = await ev("scanCalendar()");
-  const t7 = ev("trips[0]") || {};
-  check("an orphaned return does not swallow the next departure",
-    d.added === 1 && t7.calId === "xx100" && t7.end === isoOf(BACK.endDate), { d, t7 });
-  check("…it is judged as what it is, a flight home, and skipped",
-    ev("tripsDismissed").includes("old-back"), ev("tripsDismissed"));
+  const c7 = ev("candidates[0]") || {};
+  check("an orphaned return does not swallow the next departure: it is asked about, whole",
+    d.added === 0 && d.asked === 1 && c7.calId === "xx100" && c7.end === isoOf(BACK.endDate), { d, c7 });
+  check("…with the reason, and the model's answer ready on the card",
+    /other way/.test(c7.why || "") && c7.guess.city === "Tokyo" && c7.guess.type === "business", c7);
+  check("…and the flight already flown makes no card of its own",
+    !ev("candidates").some(c => c.calId === "old-back") &&
+    !ev("globalThis.__triaged").some(b => /→ New York/.test(b.title)), ev("globalThis.__triaged"));
+  check("the asked trip's return is not shown as a second card",
+    !ev("candidates").some(c => c.calId === "xx101"), ev("candidates").map(c => c.calId));
+
+  // Back-to-back trips: the earlier return is explained by ITS outbound, so the
+  // next departure is clearly a new trip and adds itself.
+  const PREV_OUT = { ...OUT, id: "prev-out", startDate: DAY0 - 25 * DAY, endDate: DAY0 - 24 * DAY };
+  const PREV_BACK = { ...ORPHAN, id: "prev-back" };
+  device([PREV_OUT, PREV_BACK, OUT, BACK], byTitle);
+  d = await ev("scanCalendar()");
+  check("back-to-back trips: the next one still adds itself",
+    d.added === 1 && ev("trips[0].calId") === "xx100" && ev("trips[0].end") === isoOf(BACK.endDate), d);
+
+  // A trip under way, never scanned before it left: out in the past, home ahead.
+  const AWAY_OUT = { ...OUT, id: "away-out", startDate: DAY0 - 10 * DAY, endDate: DAY0 - 9 * DAY };
+  const HOME_AGAIN = { ...BACK, id: "home-again", startDate: DAY0 - 2 * DAY, endDate: DAY0 - 2 * DAY + 13 * H };
+  device([AWAY_OUT, HOME_AGAIN, OUT, BACK], byTitle);
+  // Albany: 210 km from New York, so a flight home there passes the distance test.
+  ev(`home = {label:"Albany, New York",postal:"",lat:42.7,lon:-73.8};`);
+  d = await ev("scanCalendar()");
+  check("from a home far from the airport, a flight home is never added as a trip",
+    !ev("trips").some(t => /New York/.test(t.place || "")), ev("trips"));
+  check("…it is asked about instead",
+    ev("candidates").some(c => c.calId === "home-again"), ev("candidates").map(c => c.calId));
+  check("…and the next trip out is not held back by it: Tokyo adds itself, whole",
+    ev("trips").some(t => t.calId === "xx100" && t.end === isoOf(BACK.endDate)), ev("trips"));
+  check("a flight that may be somebody's way home is never remembered as dismissed",
+    !ev("tripsDismissed").includes("xx101"), ev("tripsDismissed"));
 
   device([OUT], { ...TRIAGE, city: "Cambridge", country: "United Kingdom" });
   d = await ev("scanCalendar()");
@@ -305,6 +335,28 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
       nights:2,hint:"",returnId:"zr",guess:{}}]; renderTrips();
       document.querySelector('#candList [data-conf]').click(); return tsheet&&tsheet.trip.returnId;})()`) === "zr");
   ev("closeTripSheet()");
+
+  // The saved trip's outbound has dropped out of what is read; its return has not.
+  // That return is explained by the trip it is saved on, so the next departure is
+  // plainly a new trip and adds itself rather than being asked about.
+  device([PAST_BACK, NEW_OUT, { ...BACK, id: "xx101n" }], TRIAGE);
+  ev(`trips = ${saved};`);
+  d = await ev("scanCalendar()");
+  check("a saved trip's return counts as explained: the next departure adds itself",
+    d.added === 1 && ev("trips").some(t => t.calId === "xx100n"), [d, ev("candidates").map(c => [c.calId, c.why])]);
+
+  console.log("\n--- 11. a return rides with its trip, and is never dismissed ------");
+  const LATER2 = { ...OUT, id: "later2", startDate: BACK.startDate + 6 * DAY, endDate: BACK.endDate + 7 * DAY };
+  device([OUT, BACK, LATER2], unsure);
+  d = await ev("scanCalendar()");
+  check("an asked trip's return is not judged on its own",
+    !ev("globalThis.__triaged").some(b => b.title === BACK.title), ev("globalThis.__triaged").map(b => b.title));
+  const ORPHAN2 = { ...BACK, id: "old-back2", startDate: DAY0 - 20 * DAY, endDate: DAY0 - 20 * DAY + 13 * H };
+  device([ORPHAN2, OUT, BACK, LATER2], byTitle);
+  d = await ev("scanCalendar()");
+  check("a return judged alone as 'a trip home' is skipped but not remembered as dismissed",
+    ev("globalThis.__triaged").some(b => b.title === BACK.title) && !ev("tripsDismissed").includes("xx101"),
+    [ev("globalThis.__triaged").map(b => b.title), ev("tripsDismissed")]);
 
   console.log("\n--- 10. the picker offers each place once -----------------------");
   ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);

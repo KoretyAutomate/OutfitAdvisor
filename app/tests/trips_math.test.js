@@ -207,12 +207,12 @@ async function pluginSignatureChecks() {
   check("it sends startDate/endDate, never from/to",
     typeof a.startDate === "number" && typeof a.endDate === "number" &&
     a.from === undefined && a.to === undefined, a);
-  // TRIP_SCAN_DAYS of candidates, plus one leg's width either side so the return
-  // flight of a late trip and the outbound of a trip under way are both read
-  // (2026-12-23). Candidates themselves are still only the window.
-  check("and reads the TRIP_SCAN_DAYS window plus a leg's width either side",
-    Math.round((a.endDate - a.startDate) / 86400000) === ev("TRIP_SCAN_DAYS") + 2 * ev("TRIP_LEG_DAYS") &&
-    Math.abs(a.startDate - (Date.now() - ev("TRIP_LEG_DAYS") * 86400000)) < 60000, a);
+  // TRIP_SCAN_DAYS of candidates, plus a leg's width after (a late trip's return)
+  // and two before (a recent return's own outbound) (2026-12-23). Candidates
+  // themselves are still only the window.
+  check("and reads the TRIP_SCAN_DAYS window, a leg after and two legs before",
+    Math.round((a.endDate - a.startDate) / 86400000) === ev("TRIP_SCAN_DAYS") + 3 * ev("TRIP_LEG_DAYS") &&
+    Math.abs(a.startDate - (Date.now() - 2 * ev("TRIP_LEG_DAYS") * 86400000)) < 60000, a);
 }
 
 /* ── the calendar picker actually narrows what gets scanned ──

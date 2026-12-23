@@ -529,6 +529,26 @@ const TRIAGE = { isTrip: true, city: "Tokyo", country: "Japan", type: "business"
   check("one saved by hand keeps its dates when the return moves",
     ev("trips[0].end") === isoOf(MOVED.endDate), ev("trips[0]"));
 
+  console.log("\n--- 18. the first flight back ends the journey; full-width text ----");
+  const MON = DAY0 + 1 * DAY;
+  const BOS_OUT = { id: "b1", calendarId: "c1", title: "XX1: New York (JFK) → Boston (BOS)", location: "",
+    startDate: MON + 8 * H, endDate: MON + 9 * H };
+  const BOS_BACK = { id: "b2", calendarId: "c1", title: "XX2: Boston (BOS) → New York (JFK)", location: "",
+    startDate: MON + 18 * H, endDate: MON + 19 * H };
+  const THU_OUT = { id: "b3", calendarId: "c1", title: "XX3: Newark (EWR) → Boston (BOS)", location: "",
+    startDate: MON + 3 * DAY + 8 * H, endDate: MON + 3 * DAY + 9 * H };
+  const FRI_BACK = { id: "b4", calendarId: "c1", title: "XX4: Boston (BOS) → New York (JFK)", location: "",
+    startDate: MON + 4 * DAY + 18 * H, endDate: MON + 4 * DAY + 19 * H };
+  const week = JSON.stringify([BOS_OUT, BOS_BACK, THU_OUT, FRI_BACK]);
+  check("a same-day return closes Monday's journey: Friday's flight is not borrowed",
+    ev(`findReturnLeg(${JSON.stringify(BOS_OUT)}, ${week}, new Set())`) === null);
+  check("full-width brackets and the から form make a route",
+    ev(`JSON.stringify(legRoute({title:"ニューヨーク（JFK）から東京（HND）"}))`) === '{"from":"JFK","to":"HND"}');
+  check("full-width letters and arrow too",
+    ev(`JSON.stringify(legRoute({title:"ＸＸ１００：ＪＦＫ→ＨＮＤ"}))`) === '{"from":"JFK","to":"HND"}');
+  check("and a Japanese outbound pairs with its Japanese return",
+    ev(`isReturnLeg({title:"ニューヨーク（JFK）から東京（HND）"}, {title:"東京（HND）からニューヨーク（JFK）"})`) === true);
+
   console.log("\n--- 10. the picker offers each place once -----------------------");
   ev(`fetch = async () => ({ ok: true, json: async () => (${JSON.stringify(NYC)}) });`);
   const nyc = await ev(`geocodeMany("NYC")`);

@@ -3835,7 +3835,9 @@ const TRIP_LEG_DAYS=30;
    most, and that is already in the title. */
 const LEG_ARROW=/\s*(?:→|->|➔|➝|⟶|=>|—>|–>|✈)\s*/;
 function legRoute(ev){
-  const title=String((ev&&ev.title)||""), code=/\b[A-Z]{3}\b/g;
+  // NFKC first: a Japanese calendar writes "ニューヨーク（JFK）から東京（HND）" or
+  // "ＪＦＫ→ＨＮＤ", and full-width brackets and letters matched nothing (review).
+  const title=String((ev&&ev.title)||"").normalize("NFKC"), code=/\b[A-Z]{3}\b/g;
   const parts=title.split(LEG_ARROW);
   if(parts.length===2){
     const from=(parts[0].match(code)||[]).pop(), to=(parts[1].match(code)||[])[0];
@@ -3885,7 +3887,11 @@ function findReturnLeg(e,events,taken){
     if(tripsRejected.includes(f.id)) continue;
     const r=legRoute(f);
     if(r&&r.from===out.from&&r.to===out.to) return null;
-    if(!taken.has(f.id)&&isReturnLeg(e,f)&&toCandidate(e,f)) return f;
+    // The FIRST flight back ends the journey, whatever it makes of it: a same-day
+    // return (no night away), one already another trip's, or one too far out to
+    // be a trip. Searching past it borrowed a later journey's return — Monday
+    // JFK→BOS→JFK took Friday's BOS→JFK and became a five-day trip (review).
+    if(isReturnLeg(e,f)) return !taken.has(f.id)&&toCandidate(e,f)?f:null;
   }
   return null;
 }

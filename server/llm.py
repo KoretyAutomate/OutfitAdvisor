@@ -38,7 +38,7 @@ log = logging.getLogger("outfit.llm")
 
 
 async def _chat(messages: list, max_tokens: int, timeout: float = 45,
-                temperature: float = 0.4) -> str | None:
+                temperature: float = 0.4, json_only: bool = False) -> str | None:
     """0.4 is the house setting and what every caller should want. It is a parameter
     only for the re-roll (see reroll.py): asked twice for the same day the model
     returned the same outfit four times in four, so a request that says "show me
@@ -56,6 +56,11 @@ async def _chat(messages: list, max_tokens: int, timeout: float = 45,
         "temperature": temperature,
         "chat_template_kwargs": {"enable_thinking": False},
     }
+    if json_only:
+        # vLLM's structured output: the reply is valid JSON by construction. Asked
+        # for by callers whose schema is long and open-ended, where the model left
+        # strings unquoted in ~1 reply in 3 (packing, 2026-12-23).
+        payload["response_format"] = {"type": "json_object"}
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             r = await client.post(url, json=payload)

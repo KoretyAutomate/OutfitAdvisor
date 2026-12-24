@@ -589,3 +589,4 @@ def test_warm_trousers_on_a_hot_trip_are_not_too_thin_and_stay():
     assert packing.too_thin(pack, [jeans], 24, 30) == []
     out = packing.top_up([dict(p) for p in pack], [jeans], 3, ["casual"], band=(24, 30))
     assert [p["id"] for p in out if p["category"] == "bottoms"] == [jeans["id"]]
+

@@ -4221,16 +4221,11 @@ function packPayload(trip){
   // a wear four days ago on a week-old trip has left its cooldown, and counting it
   // against the departure date hid clean clothes (the pre-push reviewer, 2026-09-10).
   const dep=Math.max(isoMs(trip.start),Date.now());
-  // group/type travel with the item: the packing prompt prints the type, and a trip
-  // list that cannot tell a shirt from a tee packs the wrong one for a business day.
-  return closet.map(i=>({id:i.id,label:i.label,category:i.category,group:i.group,
-    // Roles too: a ban "no sweater as a base" must still pack it as a mid layer,
-    // and the server can only see that from the roles (pre-push reviewer, 2026-10-11).
-    roles:normRoles(i.roles,i.category),
-    type:normType(i.type,i.group),colors:i.colors,
-    warmth:i.warmth,...itemScale(i),
-    formality:i.formality,waterproof:i.waterproof,...(i.sleeve?{sleeve:i.sleeve}:{}),
-    availableCount:packAvail(i,dep,!!trip.laundryBefore)}))
+  // Every garment as the daily advice sends it (itemMeta): group, type and roles for
+  // the list, and now the dress level, material, pattern and season the planned
+  // mornings are judged by — a level corrected on the phone must reach the interview
+  // morning (Codex review, 2026-12-26). Only the availability is the trip's own.
+  return closet.map(i=>({...itemMeta(i),availableCount:packAvail(i,dep,!!trip.laundryBefore)}))
     .filter(i=>i.availableCount>=1);
 }
 

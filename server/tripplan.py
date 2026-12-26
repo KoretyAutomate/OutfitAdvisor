@@ -170,23 +170,32 @@ def _event(need: Need) -> bool:
 
 
 def _at_level(items: list[dict], need: Need) -> list[dict]:
-    """On an event day, each visible slot keeps only its garments at the event's level
-    (funnel.band at its narrowest) where it has any, else those a step below: the daily
-    search puts a knit under the coat before the level, and an interview lost its blazer
-    to a sweater (2026-12-26). No shirt is a 4, so the shirts stay. Elsewhere, everything."""
+    """On a day held to a level, each visible ROLE keeps only the garments at the
+    event's level (funnel.band at its narrowest) where any can play it, else those a
+    step below, else all of them — the daily search puts a knit under the coat before
+    the level, and an interview lost its blazer to a sweater (2026-12-26). By role, not
+    filing: a blazer filed as outerwear is still the mid layer over a shirt (Codex
+    review, 2026-12-26). A garment keeps the roles it qualifies for and is dropped when
+    none is left; no shirt is a 4, so the shirts stay. Elsewhere, everything."""
     if not _event(need):
         return items
 
-    def floor(cat: str, widen: int) -> int:
-        return funnel.band(cat, need.level, "office", widen)[0]
-    # Each slot's floor: the event's level, else a step down, else the slot unfiltered —
-    # a formal 5 owned only in jackets must not strip the shirt from under the blazer
-    # (Codex review, 2026-12-26).
+    def floor(role: str, widen: int) -> int:
+        return funnel.band(role, need.level, "office", widen)[0]
+
+    def roles(i: dict) -> list[str]:
+        return list(i.get("roles") or [i["category"]])
     floors = {}
-    for cat in funnel.VISIBLE:
-        levels = [garment.level(i) for i in items if i["category"] == cat]
-        floors[cat] = next((floor(cat, k) for k in (0, 1) if any(v >= floor(cat, k) for v in levels)), -99)
-    return [i for i in items if i["category"] not in funnel.VISIBLE or garment.level(i) >= floors[i["category"]]]
+    for role in funnel.VISIBLE:
+        levels = [garment.level(i) for i in items if role in roles(i)]
+        floors[role] = next((floor(role, k) for k in (0, 1) if any(v >= floor(role, k) for v in levels)), -99)
+    out = []
+    for i in items:
+        ok = [r for r in roles(i) if r not in funnel.VISIBLE or garment.level(i) >= floors[r]]
+        if ok:
+            out.append(i if ok == roles(i) else {**i, "roles": ok, "category": i["category"] if i["category"] in ok
+                                                 else ok[0]})
+    return out
 
 
 def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -> "funnel.Outfit | None":

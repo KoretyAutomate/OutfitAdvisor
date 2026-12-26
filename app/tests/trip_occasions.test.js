@@ -114,9 +114,15 @@ const EVENTS = [
     }
     return { ok: true, status: 200, json: async () => ({}) };
   };
+  await ev(`closet = [{id:"itm-trouser1", label:"grey wool trousers", category:"bottoms", group:"bottoms",
+    type:"trousers", roles:["bottoms"], colors:["grey"], warmth:4, formality:["smart"], waterproof:false,
+    count:1, dirty:0, level:4, material:"wool", pattern:"solid"}]; saveCloset()`);
   await ev(`openPacking(${JSON.stringify(TRIP)})`);
   await drain();
   const body = sent[0] || {};
+  const tr = (body.closet || [])[0] || {};
+  check("each garment goes with the readings the planner judges by (itemMeta)",
+    tr.level === 4 && tr.material === "wool" && tr.pattern === "solid" && tr.availableCount === 1, tr);
   const occ = (body.occasions || []).map(o => `${o.date} ${o.kind}`).sort();
   check("one request went out", sent.length === 1, sent.length);
   check("the interview and the dinner, on the Tokyo date",

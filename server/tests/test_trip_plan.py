@@ -187,6 +187,16 @@ def test_a_suitcase_without_trousers_borrows_them_rather_than_going_without():
     assert pack[-1]["why"] == "to complete a planned morning"
 
 
+def test_a_blazer_filed_as_outerwear_is_still_the_interview_layer():
+    """Filed under outer, worn as mid or outer: the level is judged by what it can be
+    worn as, so a sweater does not take its place (Codex review, 2026-12-26)."""
+    blazer_o = g(50, "outer", "charcoal wool blazer", "blazer", 3, roles=["mid", "outer"])
+    closet = [OXFORD, BLUE, KNIT, blazer_o, COAT, CHINOS, WOOL, SNEAK, DERBY]
+    iv = plan(pack_of(*closet), [need(4, "office", ("an interview",))], closet=closet)[0]["picks"]
+    shown = {s: (i, next((x["label"] for x in closet if x["id"] == i), i)) for s, i in iv.items() if i}
+    assert blazer_o["id"] in (iv["mid"], iv["outer"]) and KNIT["id"] not in iv.values(), shown
+
+
 def test_an_interview_never_goes_out_without_trousers_or_shoes():
     """The suitcase holds trousers and shoes, but none at the interview's level: the
     level-only search finds a morning without them, and it must not win (2026-12-26:

@@ -26,11 +26,9 @@ import time
 from dataclasses import dataclass
 
 import check
-import engine
 import funnel
 import garment
 import picks as pk
-import scale
 import style
 from llm import log
 from vocab import CATEGORIES, NON_SLOT_TYPES
@@ -122,19 +120,20 @@ def _best(w: dict, items: list[dict], need: Need, ctx: tuple,
 
 def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     """How an outfit falls short, worst first. `ctx`: (_at_level's ids, the garments
-    by id, the morning's coldest felt hour, a wet morning with a dry pair owned). What
-    the morning goes out without (_bare); a hard issue (cold included: funnel._evaluate's
-    tier 2-3, a hard issue counted in rank[1], or summer legs, which the search's last
-    resort serves as fine when the garments it was given have nothing warmer — the
-    closet may); then, on a day with an event, how far it falls below the event's level
+    by id, a wet morning with a dry pair owned, the day as check.Day sees it over the
+    whole wardrobe). What the morning goes out without (_bare); a hard issue (cold
+    included: funnel._evaluate's tier 2-3, rank[1], or check.issues over the whole
+    wardrobe); then, on a day with an event, how far it falls below the event's level
     (_below); then wet feet, judged against the WHOLE wardrobe — a search of the
     suitcase alone cannot see the boots at home and calls its mesh pair fine (Codex
     review, 2026-12-26); then the rest of the weather tier (out of season, no knit under
     the coat: rank[0], [3]) and the layers short of the day ([6])."""
-    at_level, by_id, plan, dry_owned = ctx
-    legs = any(scale.too_cold_for_legs(by_id[i], plan) for s, i in o.picks.items()
-               if i in by_id and (s == "bottoms" or (s == "base" and by_id[i].get("group") == "onepiece")))
-    hard = o.rank[0] >= 2 or o.rank[1] > 0 or legs
+    at_level, by_id, dry_owned, full = ctx
+    # The daily check against EVERYTHING they own: what a search of the suitcase calls an
+    # unavoidable gap — no knit, summer legs, no snow boots — is a hard issue when home
+    # has the answer (Codex review, 2026-12-26; the search's last resort even serves
+    # summer legs as fine when the garments it was given have nothing warmer).
+    hard = o.rank[0] >= 2 or o.rank[1] > 0 or bool(check.hard(check.issues(o.picks, full)))
     below = _below(o.picks, need, at_level, by_id) if _event(need) else 0
     wet = dry_owned and garment.wets_through(by_id.get(o.picks.get("footwear")) or {})
     return _bare(o.picks, by_id), hard, below, wet, o.rank[0], o.rank[3], o.rank[6]
@@ -150,12 +149,14 @@ def _below(p: dict, need: Need, at_level: set, by_id: dict) -> int:
 
 
 def _bare(p: dict, by_id: dict) -> int:
-    """What a morning goes out without: shoes, legs (a dress is legs), a top (a layer
-    worn as one counts). The search serves a morning without what its garments cannot
-    fill — a suitcase with no trousers at an interview's level — and the closet must
-    then be asked (2026-12-26: an interview of a shirt and a coat)."""
+    """What a morning goes out without: shoes, legs (a dress is legs), a top (a knit
+    worn as one counts, a blazer does not — it goes over a shirt; Codex review,
+    2026-12-26). The search serves a morning without what its garments cannot fill — a
+    suitcase with no trousers at an interview's level — and the closet must then be
+    asked (2026-12-26: an interview of a shirt and a coat)."""
     onepiece = (by_id.get(p.get("base")) or {}).get("group") == "onepiece"
-    return (not p.get("footwear")) + (not p.get("bottoms") and not onepiece) + (not (p.get("base") or p.get("mid")))
+    knit_top = p.get("mid") and (by_id.get(p["mid"]) or {}).get("type") not in TAILORED
+    return (not p.get("footwear")) + (not p.get("bottoms") and not onepiece) + (not (p.get("base") or knit_top))
 
 
 def _event(need: Need) -> bool:
@@ -174,10 +175,14 @@ def _at_level(items: list[dict], need: Need) -> list[dict]:
 
     def floor(cat: str, widen: int) -> int:
         return funnel.band(cat, need.level, "office", widen)[0]
-    has = {i["category"] for i in items if i["category"] in funnel.VISIBLE
-           and garment.level(i) >= floor(i["category"], 0)}
-    return [i for i in items if i["category"] not in funnel.VISIBLE
-            or garment.level(i) >= floor(i["category"], 0 if i["category"] in has else 1)]
+    # Each slot's floor: the event's level, else a step down, else the slot unfiltered —
+    # a formal 5 owned only in jackets must not strip the shirt from under the blazer
+    # (Codex review, 2026-12-26).
+    floors = {}
+    for cat in funnel.VISIBLE:
+        levels = [garment.level(i) for i in items if i["category"] == cat]
+        floors[cat] = next((floor(cat, k) for k in (0, 1) if any(v >= floor(cat, k) for v in levels)), -99)
+    return [i for i in items if i["category"] not in funnel.VISIBLE or garment.level(i) >= floors[i["category"]]]
 
 
 def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -> "funnel.Outfit | None":
@@ -187,7 +192,10 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     best = None
     top = _at_level(wearable, need)
     dry_owned = garment.wet(w) and any(i["category"] == "footwear" and not garment.wets_through(i) for i in wearable)
-    judge = ({i["id"] for i in top}, {i["id"]: i for i in wearable}, engine.plan_temp(w), dry_owned)
+    user_rules, gender = ctx[0], ctx[1]
+    look = _look(need, gender, time.monotonic())
+    full = check.Day.of(w, pk._index(wearable), pk.Prefs(rules=tuple(user_rules), look=look))
+    judge = ({i["id"] for i in top}, {i["id"]: i for i in wearable}, dry_owned, full)
     for pool in _distinct([top, wearable] if _event(need) else [top]):
         for whole in (False, True):
             for o in _best(w, pool if whole else [i for i in pool if i["id"] in packed], need, ctx,

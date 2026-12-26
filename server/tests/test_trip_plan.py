@@ -210,7 +210,7 @@ def test_a_wet_morning_borrows_dry_shoes_the_suitcase_cannot_see():
     """Only mesh trainers packed for a rainy day: a search of the suitcase alone cannot
     see the boots at home and calls the trainers fine. Wet feet are judged against the
     whole closet (Codex review, 2026-12-26)."""
-    mesh = g(30, "footwear", "grey mesh running trainers", "sneakers", 1, material="mesh")
+    mesh = g(30, "footwear", "grey mesh running trainers", "sneakers", 2, material="mesh")
     boots = g(31, "footwear", "brown leather boots", "boots", 3, waterproof=True)
     pack = pack_of(TEE, KNIT, COAT, CHINOS, mesh)
     rainy = [day("2027-01-11", lo=8, hi=12, rain=90, code=63)]
@@ -219,6 +219,42 @@ def test_a_wet_morning_borrows_dry_shoes_the_suitcase_cannot_see():
     dry = plan(pack_of(TEE, KNIT, COAT, CHINOS, mesh), [need(2, "")], closet=[TEE, KNIT, COAT, CHINOS, mesh, boots],
                days=[day("2027-01-11", lo=8, hi=12, rain=5)])
     assert dry[0]["picks"]["footwear"] == mesh["id"], "a dry day keeps the packed pair"
+
+
+def test_a_snowy_morning_borrows_the_boots_home_has():
+    """Canvas trainers packed, snow forecast, waterproof boots at home: the suitcase's
+    own search calls the trainers its best; the daily check over the whole closet does
+    not (Codex review, 2026-12-26)."""
+    canvas = g(32, "footwear", "white canvas trainers", "sneakers", 2, material="canvas")
+    boots = g(33, "footwear", "black waterproof leather boots", "boots", 4, waterproof=True)
+    snow = [{**day("2027-01-11", lo=-3, hi=1, rain=80, code=73), "isSnow": True, "desc": "Snow"}]
+    pack = pack_of(OXFORD, KNIT, COAT, WOOL, canvas)
+    p = plan(pack, [need(2, "")], closet=[OXFORD, KNIT, COAT, WOOL, canvas, boots], days=snow)
+    assert p[0]["picks"]["footwear"] == boots["id"], {s: i for s, i in p[0]["picks"].items() if i}
+
+
+def test_a_cold_morning_borrows_the_knit_and_coat_home_has():
+    """Only a shirt packed for a 2-6C day: the suitcase's own search has nothing warmer
+    and calls the shirt its best; the whole closet has a knit and a coat."""
+    pack = pack_of(OXFORD, CHINOS, DERBY)
+    p = plan(pack, [need(3, "office")], closet=[OXFORD, CHINOS, DERBY, KNIT, COAT], days=[day("2027-01-11", 2, 6)])
+    picks = p[0]["picks"]
+    assert picks["outer"] == COAT["id"], {s: label(i) for s, i in picks.items() if i}
+
+
+def test_a_formal_event_keeps_a_shirt_under_the_blazer():
+    """A formal 5 where every shirt owned is a 3: the shirts are not filtered away, and a
+    blazer over nothing is a morning without a top (Codex review, 2026-12-26)."""
+    closet = [OXFORD, BLAZER, COAT, WOOL, DERBY, CHINOS, SNEAK]
+    for lo, hi in ((4, 10), (14, 18)):
+        p = plan(pack_of(*closet), [need(5, "", ("a formal event",))], closet=closet, days=[day("2027-01-11", lo, hi)])
+        picks = p[0]["picks"]
+        shown = {s: label(i) for s, i in picks.items() if i}
+        assert picks["base"] == OXFORD["id"] and picks["mid"] == BLAZER["id"], (lo, shown)
+    assert tripplan._bare({"mid": BLAZER["id"], "bottoms": WOOL["id"], "footwear": DERBY["id"]},
+                          {i["id"]: i for i in closet}) == 1, "a blazer is not a top"
+    assert tripplan._bare({"mid": KNIT["id"], "bottoms": WOOL["id"], "footwear": DERBY["id"]},
+                          {i["id"]: i for i in [*closet, KNIT]}) == 0, "a knit worn as the top is one"
 
 
 def test_past_the_deadline_nothing_more_is_searched():

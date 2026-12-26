@@ -158,6 +158,16 @@ const EVENTS = [
   const en = JSON.parse(await ev(`tripOccasions(${JSON.stringify(TRIP)}).then(JSON.stringify)`)).map(o => o.date);
   check("an event ending at midnight is not on the day after", JSON.stringify(en) === JSON.stringify([START, MID]), en);
 
+  // Begun six weeks before the trip and ending after it: the trip's dates, all of them.
+  const long = [allDay("sec", "Client onsite", "c1", day(-35), day(20)),
+                timed("sec2", "Client onsite", "c1", utc(day(-35), 0), utc(day(20), 0))];
+  for (const one of long) {
+    ev(`Plugins.OutfitAlarm.listInstances = async () => ({instances: ${JSON.stringify([one])} })`);
+    const lg = JSON.parse(await ev(`tripOccasions(${JSON.stringify(TRIP)}).then(JSON.stringify)`)).map(o => o.date);
+    check(`a long ${one.allDay ? "all-day" : "timed"} entry begun weeks before still covers every trip day`,
+      JSON.stringify(lg) === JSON.stringify([START, MID, END]), lg);
+  }
+
   // A one-day all-day entry is a UTC midnight; west of Greenwich that is the evening
   // before, locally. Its date is the native layer's `day`, never the local reading
   // (Codex review, 2026-12-26: in New York a wedding on the 12th also landed on the 11th).

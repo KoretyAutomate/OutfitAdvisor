@@ -333,8 +333,9 @@ async def packing(req: PackingRequest):
             added = trippack.topup_line(before, trippack.counts(pack), trip_days, gone)
             if added and text:
                 text = f"• {added}\n{text}"
-            # The first mornings, by the daily advisor, for what each day is (tripplan.py).
-            plan = await asyncio.to_thread(tripplan.dress_mornings, felt[0][:len(needs)], needs, items, pack,
+            # Never what the list just left at home as too light, or text and plan disagree.
+            plan = await asyncio.to_thread(tripplan.dress_mornings, felt[0][:len(needs)], needs,
+                                           [i for i in items if i["id"] not in {g["id"] for g in gone}], pack,
                                            (rules.clean_rules(req.rules), req.gender), t0 + tripplan.PLAN_BY_S)
 
             # Capacity reconciliation. The LLM cannot pack more than the user owns

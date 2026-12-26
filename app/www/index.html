@@ -5209,12 +5209,11 @@ async function tripOccasions(trip){
       // review, 2026-12-26), an all-day one as the native reader dates it.
       const first=e.allDay?e.day:dateAt(e.begin,trip.tz);
       const last=e.allDay?(e.endDay||e.day):dateAt(Math.max(e.begin,(e.end||e.begin)-1),trip.tz);
-      const dates=[];
-      for(let d=first,n=0;d&&d<=last&&n<31;d=next(d),n++) dates.push(d);
-      for(const date of dates){
-        if(date<trip.start||date>trip.end) continue;
-        for(const kind of found) out.set(date+" "+kind,{date,kind});
-      }
+      // Only the trip's own dates are walked: a six-week secondment begun in December
+      // still covers a January trip (Codex review, 2026-12-26).
+      const from=first>trip.start?first:trip.start, to=last<trip.end?last:trip.end;
+      for(let d=from,n=0;d&&d<=to&&n<31;d=next(d),n++)
+        for(const kind of found) out.set(d+" "+kind,{date:d,kind});
     }
     return [...out.values()].slice(0,124);
   }catch(e){ return []; }

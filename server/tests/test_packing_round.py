@@ -417,6 +417,8 @@ def test_packing_text_corrects_the_bullets_when_shorts_stay_home(monkeypatch):
     jeans = dict(item(41, "bottoms", "dark jeans", typ="jeans"), warmth=4)
 
     async def fake_range(lat, lon, start, end):
+        # Mild days under a cold summary: the planned mornings read the days, and must
+        # still not bring back what the list left at home (2026-12-26).
         return {"days": days(5, start), "summary": {"nDays": 5, "loMin": -2, "hiMax": 6, "swing": 8, "windMax": 3,
                                                   "isSnow": False, "isRain": False, "rainDays": 0, "mode": "forecast"}}
 

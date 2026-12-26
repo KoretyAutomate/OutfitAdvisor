@@ -58,6 +58,9 @@ const EVENTS = [
   timed("park", "Airport parking drop-off", "c1", utc(START, -13), utc(START, -12)),
   // In a calendar nobody ticked: never asked for (and dropped again if returned).
   timed("shared", "Wedding rehearsal dinner", "c9", utc(MID, 3), utc(MID, 5)),
+  // A timed workshop from the evening before the trip to the middle day's afternoon
+  // (Tokyo): every trip date it covers, though it began before the trip.
+  timed("ws", "Partner workshop", "c1", utc(day(6), 9), utc(MID, 6)),
   // After the trip.
   timed("after", "Board meeting", "c1", utc(day(12), 1), utc(day(12), 2)),
 ];
@@ -124,6 +127,8 @@ const EVENTS = [
     ev("globalThis.__asked"));
   check("an all-day conference begun before the trip counts on every trip day, and no further",
     [START, MID, END].every(d => occ.includes(`${d} work`)) && !occ.some(o => o.startsWith(day(10))), occ);
+  check("a timed workshop spanning days counts on each trip day it covers (here masked by the conference: see 5)",
+    occ.includes(`${START} work`) && occ.includes(`${MID} work`), occ);
   check("an all-day wedding is formal on its day only", occ.includes(`${START} formal`) &&
     !occ.includes(`${MID} formal`), occ);
   check("nothing from the flights (whatever their titles say), the hotel, the parking, an unticked calendar or after the trip",
@@ -141,6 +146,17 @@ const EVENTS = [
   ev(`Plugins.OutfitAlarm.listInstances = async () => ({instances: ${JSON.stringify(own)} })`);
   const got = JSON.parse(await ev(`tripOccasions(${JSON.stringify({ ...TRIP, calId: "trip1", returnId: null })}).then(JSON.stringify)`));
   check("an entry saved as a trip by hand, with no flight codes, is not its own occasion", got.length === 0, got);
+
+  // A timed dinner series across the trip, begun before it: each trip day it covers,
+  // in Tokyo dates, and none after it.
+  const span = [timed("ds", "Team dinners", "c1", utc(day(6), 10), utc(END, 2))];
+  ev(`Plugins.OutfitAlarm.listInstances = async () => ({instances: ${JSON.stringify(span)} })`);
+  const sp = JSON.parse(await ev(`tripOccasions(${JSON.stringify(TRIP)}).then(JSON.stringify)`)).map(o => o.date);
+  check("a timed event over several days is on every trip day it covers", JSON.stringify(sp) === JSON.stringify([START, MID, END]), sp);
+  const ends = [timed("ds2", "Team dinners", "c1", utc(START, 10), utc(MID, 15))];   // ends at 00:00 on END, Tokyo
+  ev(`Plugins.OutfitAlarm.listInstances = async () => ({instances: ${JSON.stringify(ends)} })`);
+  const en = JSON.parse(await ev(`tripOccasions(${JSON.stringify(TRIP)}).then(JSON.stringify)`)).map(o => o.date);
+  check("an event ending at midnight is not on the day after", JSON.stringify(en) === JSON.stringify([START, MID]), en);
 
   // A one-day all-day entry is a UTC midnight; west of Greenwich that is the evening
   // before, locally. Its date is the native layer's `day`, never the local reading

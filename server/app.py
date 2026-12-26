@@ -335,7 +335,7 @@ async def packing(req: PackingRequest):
                 text = f"• {added}\n{text}"
             # The first mornings, by the daily advisor, for what each day is (tripplan.py).
             plan = await asyncio.to_thread(tripplan.dress_mornings, felt[0][:len(needs)], needs, items, pack,
-                                           (rules.clean_rules(req.rules), req.gender))
+                                           (rules.clean_rules(req.rules), req.gender), t0 + tripplan.PLAN_BY_S)
 
             # Capacity reconciliation. The LLM cannot pack more than the user owns
             # (llm.py clamps qty), so a shortfall shows up as SILENCE — a 14-day

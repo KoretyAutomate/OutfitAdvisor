@@ -21,6 +21,7 @@ answer wins and its garments join the pack.
 PRIVACY: the phone sends a day's KIND only ("interview"), never an event's title.
 """
 import datetime as dt
+import math
 import time
 from dataclasses import dataclass
 
@@ -35,7 +36,11 @@ from llm import log
 from vocab import CATEGORIES, NON_SLOT_TYPES
 
 PLAN_DAYS = 3        # the first mornings laid out
-SEARCH_S = 8.0       # one search's budget: two per morning, three mornings, inside the phone's 120 s
+SEARCH_S = 8.0       # one search's budget at most
+# Every search of a request stops by this long after the request began: the phone gives
+# up at 120 s, and the weather and the packing model come first (Codex review, 2026-12-26).
+# The best plan found by then is served; a morning with nothing found is left out.
+PLAN_BY_S = 105.0
 
 # What a day is for -> (dress level 1-5, occasion for the funnel's band, words for the list).
 # "office" keeps every visible garment at the level (funnel.band); "" allows a step either way.
@@ -99,10 +104,10 @@ def _best(w: dict, items: list[dict], need: Need, ctx: tuple,
     most, the ones it would offer its chooser), or none.
     `prefer`: garments to choose on a tie, as a habit is (funnel.priority_for) — the
     packed ones, when the whole closet is searched."""
-    user_rules, gender, ago = ctx
-    if not items:
-        return []
+    user_rules, gender, ago, until = ctx
     t0 = time.monotonic()
+    if not items or t0 >= until:
+        return []
     wd = pk._index([{**i, "_ago": ago.get(i["id"])} for i in items])
     habits = tuple({"slot": r, "id": i["id"]} for i in items if i["id"] in prefer
                    for r in i.get("roles") or [i["category"]])
@@ -111,25 +116,28 @@ def _best(w: dict, items: list[dict], need: Need, ctx: tuple,
     # the search wore a blazer over nothing rather than over a shirt a step below
     # (2026-12-26; funnel.target_level's T-shirt under a sweater). A higher event is
     # dressed by what it may choose from (_at_level).
-    result = funnel.search(funnel.Ctx(day, min(need.level, 3), deadline=t0 + SEARCH_S))
+    result = funnel.search(funnel.Ctx(day, min(need.level, 3), deadline=min(t0 + SEARCH_S, until)))
     return list(result.outfits)
 
 
 def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     """How an outfit falls short, worst first. `ctx`: (_at_level's ids, the garments
-    by id, the morning's coldest felt hour). What the morning goes out without
-    (_bare); a hard issue (cold included: funnel._evaluate's tier 2-3, a hard issue
-    counted in rank[1], or summer legs, which the search's last resort serves as fine
-    when the garments it was given have nothing warmer — the closet may); then, on a
-    day with an event, how far it falls below the event's level (_below); then the
-    softer weather tier (out of season, wet feet, no knit under the coat: rank[0],
-    [2], [3]) and the layers short of the day ([6])."""
-    at_level, by_id, plan = ctx
+    by id, the morning's coldest felt hour, a wet morning with a dry pair owned). What
+    the morning goes out without (_bare); a hard issue (cold included: funnel._evaluate's
+    tier 2-3, a hard issue counted in rank[1], or summer legs, which the search's last
+    resort serves as fine when the garments it was given have nothing warmer — the
+    closet may); then, on a day with an event, how far it falls below the event's level
+    (_below); then wet feet, judged against the WHOLE wardrobe — a search of the
+    suitcase alone cannot see the boots at home and calls its mesh pair fine (Codex
+    review, 2026-12-26); then the rest of the weather tier (out of season, no knit under
+    the coat: rank[0], [3]) and the layers short of the day ([6])."""
+    at_level, by_id, plan, dry_owned = ctx
     legs = any(scale.too_cold_for_legs(by_id[i], plan) for s, i in o.picks.items()
                if i in by_id and (s == "bottoms" or (s == "base" and by_id[i].get("group") == "onepiece")))
     hard = o.rank[0] >= 2 or o.rank[1] > 0 or legs
     below = _below(o.picks, need, at_level, by_id) if _event(need) else 0
-    return _bare(o.picks, by_id), hard, below, o.rank[0], o.rank[2], o.rank[3], o.rank[6]
+    wet = dry_owned and garment.wets_through(by_id.get(o.picks.get("footwear")) or {})
+    return _bare(o.picks, by_id), hard, below, wet, o.rank[0], o.rank[3], o.rank[6]
 
 
 def _below(p: dict, need: Need, at_level: set, by_id: dict) -> int:
@@ -178,7 +186,8 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     coat goes "for travel". On an event day, both at the event's level first."""
     best = None
     top = _at_level(wearable, need)
-    judge = ({i["id"] for i in top}, {i["id"]: i for i in wearable}, engine.plan_temp(w))
+    dry_owned = garment.wet(w) and any(i["category"] == "footwear" and not garment.wets_through(i) for i in wearable)
+    judge = ({i["id"] for i in top}, {i["id"]: i for i in wearable}, engine.plan_temp(w), dry_owned)
     for pool in _distinct([top, wearable] if _event(need) else [top]):
         for whole in (False, True):
             for o in _best(w, pool if whole else [i for i in pool if i["id"] in packed], need, ctx,
@@ -200,10 +209,11 @@ def _distinct(pools: list[list[dict]]) -> list[list[dict]]:
 
 
 def dress_mornings(days: list[dict], needs: list[Need], items: list[dict], pack: list[dict],
-                   who: tuple) -> list[dict]:
+                   who: tuple, until: float = math.inf) -> list[dict]:
     """The first mornings, one per need, in date order. `pack` gains any garment of
-    the closet a morning needed (with why). `who`: (their rules, gender). A morning
-    nothing can dress is left out rather than invented."""
+    the closet a morning needed (with why). `who`: (their rules, gender). `until`: the
+    time.monotonic() by which every search stops (PLAN_BY_S after the request began).
+    A morning nothing can dress in time is left out rather than invented."""
     user_rules, gender = who
     wearable = [i for i in items if i.get("type") not in NON_SLOT_TYPES]
     by_id = {i["id"]: i for i in wearable}
@@ -212,7 +222,7 @@ def dress_mornings(days: list[dict], needs: list[Need], items: list[dict], pack:
     for d, need in zip(days, needs, strict=False):
         w = _weather(d)
         packed = {p["id"] for p in pack}
-        ctx = (user_rules, gender, ago)
+        ctx = (user_rules, gender, ago, until)
         mine = _dress(w, wearable, packed, need, ctx)
         if mine is None:
             log.info("trip plan: nothing dresses a morning")

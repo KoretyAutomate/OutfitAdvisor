@@ -5194,8 +5194,8 @@ function dateAt(ms,tz){
    flights, which are what made it a trip. Occurrences, not event rows (readAllowedInstances,
    Codex review 2026-12-26): a weekly meeting whose series began in March, or a conference
    that began before the trip, is on the trip's days too. A timed one is on its date at
-   the destination; an all-day one on every date it covers, as the native reader dates
-   it (its `day`..`endDay`, read in UTC — an all-day entry is a UTC midnight). Never
+   the destination; an all-day one as the native reader dates it (its `day`..`endDay`,
+   read in UTC — an all-day entry is a UTC midnight); either on every date it covers. Never
    throws: no calendar, nothing ticked or no permission is a trip with no events. */
 async function tripOccasions(trip){
   try{
@@ -5204,10 +5204,13 @@ async function tripOccasions(trip){
     for(const e of evs){
       if(!e||e.begin==null||e.eventId===trip.calId||e.eventId===trip.returnId||legRoute(e)) continue;
       const found=occasionKinds(e.title); if(!found.length) continue;
+      // Every date it covers: a timed one from its start to its last minute at the
+      // destination (a four-day conference in hours, not only its first day — Codex
+      // review, 2026-12-26), an all-day one as the native reader dates it.
+      const first=e.allDay?e.day:dateAt(e.begin,trip.tz);
+      const last=e.allDay?(e.endDay||e.day):dateAt(Math.max(e.begin,(e.end||e.begin)-1),trip.tz);
       const dates=[];
-      if(e.allDay){
-        for(let d=e.day,n=0;d&&d<=(e.endDay||e.day)&&n<31;d=next(d),n++) dates.push(d);
-      }else dates.push(dateAt(e.begin,trip.tz));
+      for(let d=first,n=0;d&&d<=last&&n<31;d=next(d),n++) dates.push(d);
       for(const date of dates){
         if(date<trip.start||date>trip.end) continue;
         for(const kind of found) out.set(date+" "+kind,{date,kind});

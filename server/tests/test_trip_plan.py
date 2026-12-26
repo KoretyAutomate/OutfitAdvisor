@@ -206,6 +206,30 @@ def test_a_closet_search_keeps_the_packed_coat():
     assert p[0]["picks"]["mid"] == KNIT["id"], "the knit the suitcase lacked"
 
 
+def test_a_wet_morning_borrows_dry_shoes_the_suitcase_cannot_see():
+    """Only mesh trainers packed for a rainy day: a search of the suitcase alone cannot
+    see the boots at home and calls the trainers fine. Wet feet are judged against the
+    whole closet (Codex review, 2026-12-26)."""
+    mesh = g(30, "footwear", "grey mesh running trainers", "sneakers", 1, material="mesh")
+    boots = g(31, "footwear", "brown leather boots", "boots", 3, waterproof=True)
+    pack = pack_of(TEE, KNIT, COAT, CHINOS, mesh)
+    rainy = [day("2027-01-11", lo=8, hi=12, rain=90, code=63)]
+    p = plan(pack, [need(2, "")], closet=[TEE, KNIT, COAT, CHINOS, mesh, boots], days=rainy)
+    assert p[0]["picks"]["footwear"] == boots["id"], {s: i for s, i in p[0]["picks"].items() if i}
+    dry = plan(pack_of(TEE, KNIT, COAT, CHINOS, mesh), [need(2, "")], closet=[TEE, KNIT, COAT, CHINOS, mesh, boots],
+               days=[day("2027-01-11", lo=8, hi=12, rain=5)])
+    assert dry[0]["picks"]["footwear"] == mesh["id"], "a dry day keeps the packed pair"
+
+
+def test_past_the_deadline_nothing_more_is_searched():
+    import time
+    pack = pack_of(OXFORD, BLUE, KNIT, COAT, CHINOS, SNEAK)
+    t = time.monotonic()
+    out = tripplan.dress_mornings(DAYS, [need(), need(), need()], CLOSET, pack, ([], "man"), time.monotonic() - 1)
+    assert out == [] and time.monotonic() - t < 1, "the phone's wait is not spent on plans"
+    assert len(pack) == 6
+
+
 def test_their_rules_hold_on_every_planned_morning():
     ban = {"kind": "avoid_pair", "a": {"type": "shirt"}, "b": {"type": "sneakers"}}
     pack = pack_of(OXFORD, BLUE, KNIT, COAT, CHINOS, SNEAK, DERBY)

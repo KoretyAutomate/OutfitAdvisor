@@ -197,6 +197,19 @@ def test_a_blazer_filed_as_outerwear_is_still_the_interview_layer():
     assert blazer_o["id"] in (iv["mid"], iv["outer"]) and KNIT["id"] not in iv.values(), shown
 
 
+def test_a_warm_interview_can_fall_back_to_the_roles_the_level_filter_took():
+    """20-25C: the level keeps the shirt only as an outer layer and the heavy knit as
+    the base; the unrestricted pool, same ids, must still be tried (Codex review)."""
+    shirt = g(60, "base", "white oxford shirt", "shirt", 2, roles=["base", "outer"])
+    knit = g(61, "mid", "navy wool turtleneck", "turtleneck", 5, roles=["base", "mid"], level=4)
+    closet = [shirt, knit, WOOL, DERBY]
+    picks = plan(pack_of(*closet), [need(4, "office", ("an interview",))], closet=closet,
+                 days=[day("2027-01-11", 20, 25)])[0]["picks"]
+    assert picks["base"] == shirt["id"] and knit["id"] not in picks.values(), picks
+    assert tripplan._distinct([[{"id": "a", "roles": ["outer"]}], [{"id": "a", "roles": ["base"]}]]) == \
+        [[{"id": "a", "roles": ["outer"]}], [{"id": "a", "roles": ["base"]}]]
+
+
 def test_an_interview_never_goes_out_without_trousers_or_shoes():
     """The suitcase holds trousers and shoes, but none at the interview's level: the
     level-only search finds a morning without them, and it must not win (2026-12-26:

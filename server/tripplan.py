@@ -221,10 +221,12 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
 
 
 def _distinct(pools: list[list[dict]]) -> list[list[dict]]:
-    """The pools in order, a pool the same as the one before it dropped."""
+    """The pools in order, a pool the same as the one before it dropped — the same
+    garments AS WORN: _at_level can narrow a garment's roles and keep its id, and that
+    pool is not the unrestricted one (Codex review, 2026-12-26)."""
     out: list[list[dict]] = []
     for p in pools:
-        if not out or [i["id"] for i in p] != [i["id"] for i in out[-1]]:
+        if not out or p != out[-1]:
             out.append(p)
     return out
 

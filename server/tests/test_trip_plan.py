@@ -156,6 +156,17 @@ def test_an_interview_gets_the_blazer_trousers_and_shoes_at_its_level():
     assert p[1]["for"] == ["an interview", "a dinner out"]
 
 
+def test_an_interview_on_a_travel_day_is_still_dressed_for():
+    """Landing at two and interviewing at half past five: the day is a travel day AND
+    an interview, and the interview decides (Codex review, 2026-12-26)."""
+    pack = pack_of(OXFORD, BLUE, KNIT, COAT, CHINOS, SNEAK)
+    n = tripplan.day_needs(DATES[:1], [{"date": DATES[0], "kind": "interview"}], "business", ["smart"], {DATES[0]})
+    assert n[0].travel and n[0].why == ("an interview",)
+    iv = plan(pack, n)[0]["picks"]
+    assert (iv["mid"], iv["bottoms"], iv["footwear"]) == (BLAZER["id"], WOOL["id"], DERBY["id"]), \
+        {s: label(i) for s, i in iv.items() if i}
+
+
 def test_an_interview_never_wears_cargo_or_sneakers_while_better_is_owned():
     pack = pack_of(OXFORD, CARGO, SNEAK, COAT, KNIT)
     iv = plan(pack, [need(4, "office", ("an interview",))])[0]["picks"]

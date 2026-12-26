@@ -4,7 +4,7 @@ legs go with what is packed, and every planned morning can be dressed (pre-push 
 rounds, 2026-11-24). Split from test_packing_round.py at the 600-line ceiling.
 """
 import packing
-from test_packing_round import days, item
+from test_packing_round import item
 
 
 def test_replacement_shoes_are_ones_the_packed_trousers_may_be_worn_with():

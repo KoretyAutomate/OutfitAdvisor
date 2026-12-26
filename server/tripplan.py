@@ -151,7 +151,9 @@ def _bare(p: dict, by_id: dict) -> int:
 
 
 def _event(need: Need) -> bool:
-    return bool(need.why) and not need.travel
+    """A day with something on — a travel day too, when the interview is the evening
+    after landing (Codex review, 2026-12-26); a day of travel alone is not one."""
+    return bool(need.why) and need.why != (TRAVEL[2],)
 
 
 def _at_level(items: list[dict], need: Need) -> list[dict]:

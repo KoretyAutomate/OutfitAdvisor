@@ -5190,22 +5190,24 @@ function dateAt(ms,tz){
     .format(new Date(ms)); }catch(e){ /* an unknown zone: the phone's date */ } }
   return dayISO(ms);
 }
-/* [{date, kind}] for the entries of the ticked calendars during the trip — not its
-   flights, which are what made it a trip. A timed entry is on its date at the
-   destination; an all-day one (a wedding, a three-day conference) on every date it
-   covers, as its calendar dates them. Never throws: no calendar, nothing ticked or
-   no permission is simply a trip with no events. */
+/* [{date, kind}] for the occurrences in the ticked calendars during the trip — not its
+   flights, which are what made it a trip. Occurrences, not event rows (readAllowedInstances,
+   Codex review 2026-12-26): a weekly meeting whose series began in March, or a conference
+   that began before the trip, is on the trip's days too. A timed one is on its date at
+   the destination; an all-day one on every date it covers, as the native reader dates
+   it (its `day`..`endDay`, read in UTC — an all-day entry is a UTC midnight). Never
+   throws: no calendar, nothing ticked or no permission is a trip with no events. */
 async function tripOccasions(trip){
   try{
-    const evs=await readAllowedEvents(isoMs(trip.start)-DAY_MS,isoMs(trip.end)+2*DAY_MS);
-    const out=new Map();
+    const evs=await readAllowedInstances(isoMs(trip.start)-DAY_MS,isoMs(trip.end)+2*DAY_MS);
+    const out=new Map(), next=d=>new Date(Date.parse(d+"T00:00:00Z")+DAY_MS).toISOString().slice(0,10);
     for(const e of evs){
-      if(!e||!e.startDate||e.id===trip.calId||e.id===trip.returnId||legRoute(e)) continue;
+      if(!e||e.begin==null||e.eventId===trip.calId||e.eventId===trip.returnId||legRoute(e)) continue;
       const found=occasionKinds(e.title); if(!found.length) continue;
       const dates=[];
-      if(e.isAllDay){
-        for(let d=dayISO(e.startDate),last=legEnd(e),n=0;d<=last&&n<31;d=dayISO(isoMs(d)+DAY_MS+3600000),n++) dates.push(d);
-      }else dates.push(dateAt(e.startDate,trip.tz));
+      if(e.allDay){
+        for(let d=e.day,n=0;d&&d<=(e.endDay||e.day)&&n<31;d=next(d),n++) dates.push(d);
+      }else dates.push(dateAt(e.begin,trip.tz));
       for(const date of dates){
         if(date<trip.start||date>trip.end) continue;
         for(const kind of found) out.set(date+" "+kind,{date,kind});

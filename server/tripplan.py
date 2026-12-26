@@ -151,11 +151,14 @@ def _below(p: dict, need: Need, at_level: set, by_id: dict) -> tuple[int, int]:
     jacket they own at the level counts as one (an interview in a shirt and a coat) —
     then how FAR under, in levels: when the level-5 shoes cannot go, the derbies one
     level short beat the sneakers two short (Codex review, 2026-12-26)."""
-    shown = [(s, by_id.get(i) or {}) for s, i in p.items() if i and s in funnel.VISIBLE and i not in at_level]
+    visible = [(s, i, by_id.get(i) or {}) for s, i in p.items() if i and s in funnel.VISIBLE]
     jacket = any((by_id.get(i) or {}).get("type") in TAILORED for i in at_level)
     worn = any((by_id.get(p.get(s)) or {}).get("type") in TAILORED for s in ("mid", "outer"))
-    depth = sum(max(0, funnel.band(s, need.level, "office", 0)[0] - garment.level(g)) for s, g in shown if g)
-    return len(shown) + (need.level >= 4 and jacket and not worn), depth
+    # Depth over EVERY garment shown, against the event's own floor: where nothing owned
+    # reaches even a step below, _at_level lets the whole slot in, and sandals and
+    # sneakers must still differ (Codex review, 2026-12-26).
+    depth = sum(max(0, funnel.band(s, need.level, "office", 0)[0] - garment.level(g)) for s, _, g in visible if g)
+    return sum(i not in at_level for _, i, _ in visible) + (need.level >= 4 and jacket and not worn), depth
 
 
 def _bare(p: dict, by_id: dict) -> int:

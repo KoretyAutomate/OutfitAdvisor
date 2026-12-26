@@ -365,6 +365,22 @@ def test_a_flight_to_the_heat_keeps_a_layer_for_the_cabin():
     assert cold["planLo"] == -2, "a cold low is colder than the cabin"
 
 
+def test_below_the_level_counts_depth_even_where_the_whole_slot_was_let_in():
+    """No shoes reach a formal 5 or a step below, so _at_level lets every pair in; the
+    sandals must still read as further below than the sneakers (Codex review)."""
+    sand = g(110, "footwear", "flip-flop sandals", "sandals", 1, level=1)
+    canvas = g(111, "footwear", "grey canvas sneakers", "sneakers", 2, level=2)
+    closet = [OXFORD, BLAZER, WOOL, sand, canvas]
+    n = need(5, "", ("a formal event",))
+    at = {i["id"] for i in tripplan._at_level(closet, n)}
+    by_id = {i["id"]: i for i in closet}
+    assert sand["id"] in at and canvas["id"] in at, "the whole slot is let in"
+    outfit = {"base": OXFORD["id"], "mid": BLAZER["id"], "bottoms": WOOL["id"]}
+    worse = tripplan._below({**outfit, "footwear": sand["id"]}, n, at, by_id)
+    better = tripplan._below({**outfit, "footwear": canvas["id"]}, n, at, by_id)
+    assert worse[0] == better[0] and worse[1] == better[1] + 1, (worse, better)
+
+
 def test_socks_are_never_the_shoes():
     socks = g(20, "footwear", "black socks", "socks", 1, count=6)
     pack = pack_of(OXFORD, KNIT, COAT, CHINOS, socks)

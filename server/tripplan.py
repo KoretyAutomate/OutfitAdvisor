@@ -160,9 +160,13 @@ def _bare(p: dict, by_id: dict) -> int:
 
 
 def _event(need: Need) -> bool:
-    """A day with something on — a travel day too, when the interview is the evening
-    after landing (Codex review, 2026-12-26); a day of travel alone is not one."""
-    return bool(need.why) and need.why != (TRAVEL[2],)
+    """A day held to a dress level: something on — a travel day too, when the interview
+    is the evening after landing — or an office day of a business trip, calendar or not
+    (Codex review, 2026-12-26: packed cargo trousers on a business morning while chinos
+    stayed home). A day of travel alone, or a day off, is not."""
+    if need.why == (TRAVEL[2],):
+        return False
+    return bool(need.why) or need.occasion == "office"
 
 
 def _at_level(items: list[dict], need: Need) -> list[dict]:

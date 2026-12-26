@@ -286,6 +286,16 @@ def shortfall(category: str, have: int, want: int, n_days: int) -> str:
     return f"{have} {unit} for {n_days} days — a wash every ~{every} days"
 
 
+def plannable(items: list[dict], gone: list[dict], band: tuple) -> list[dict]:
+    """What the planned mornings may wear (tripplan.dress_mornings): never what the list
+    left at home as too light, nor any leg garment the trip's weather rules out — the
+    same eligibility top_up packs by (Codex review, 2026-12-26: a second pair of shorts
+    replaced the first on a -4C trip)."""
+    out = {g["id"] for g in gone}
+    return [i for i in items if i["id"] not in out and (i["category"] not in LEGS or suits(i, i["category"], *band))
+            and not (i["category"] == "base" and i.get("group") == "onepiece" and not suits(i, "base", *band))]
+
+
 def wash_days(n_days: int, have: int, want: int) -> int:
     """How many washes a shortfall implies — for a test to reason about, mostly."""
     if have <= 0 or have >= want:

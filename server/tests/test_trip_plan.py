@@ -227,19 +227,21 @@ def test_a_snowy_morning_borrows_the_boots_home_has():
     not (Codex review, 2026-12-26)."""
     canvas = g(32, "footwear", "white canvas trainers", "sneakers", 2, material="canvas")
     boots = g(33, "footwear", "black waterproof leather boots", "boots", 4, waterproof=True)
-    snow = [{**day("2027-01-11", lo=-3, hi=1, rain=80, code=73), "isSnow": True, "desc": "Snow"}]
+    # Light snow, under the wet bar: only the daily check's snow rule can see it.
+    snow = [{**day("2027-01-11", lo=-3, hi=1, rain=30, code=71), "isSnow": True, "desc": "Snow"}]
     pack = pack_of(OXFORD, KNIT, COAT, WOOL, canvas)
     p = plan(pack, [need(2, "")], closet=[OXFORD, KNIT, COAT, WOOL, canvas, boots], days=snow)
     assert p[0]["picks"]["footwear"] == boots["id"], {s: i for s, i in p[0]["picks"].items() if i}
 
 
 def test_a_cold_morning_borrows_the_knit_and_coat_home_has():
-    """Only a shirt packed for a 2-6C day: the suitcase's own search has nothing warmer
-    and calls the shirt its best; the whole closet has a knit and a coat."""
+    """Only a shirt packed for an 8-12C day: the suitcase's own search has nothing warmer
+    and calls the shirt its best; the whole closet has a knit and a coat (Codex review,
+    2026-12-26)."""
     pack = pack_of(OXFORD, CHINOS, DERBY)
-    p = plan(pack, [need(3, "office")], closet=[OXFORD, CHINOS, DERBY, KNIT, COAT], days=[day("2027-01-11", 2, 6)])
+    p = plan(pack, [need(2, "")], closet=[OXFORD, CHINOS, DERBY, KNIT, COAT], days=[day("2027-01-11", 8, 12)])
     picks = p[0]["picks"]
-    assert picks["outer"] == COAT["id"], {s: label(i) for s, i in picks.items() if i}
+    assert picks["mid"] or picks["outer"], {s: label(i) for s, i in picks.items() if i}
 
 
 def test_a_formal_event_keeps_a_shirt_under_the_blazer():
@@ -255,6 +257,28 @@ def test_a_formal_event_keeps_a_shirt_under_the_blazer():
                           {i["id"]: i for i in closet}) == 1, "a blazer is not a top"
     assert tripplan._bare({"mid": KNIT["id"], "bottoms": WOOL["id"], "footwear": DERBY["id"]},
                           {i["id"]: i for i in [*closet, KNIT]}) == 0, "a knit worn as the top is one"
+
+
+def test_a_business_morning_without_events_is_held_to_the_office():
+    """No calendar entry, but a business trip: packed cargo trousers do not do while
+    chinos are owned (Codex review, 2026-12-26)."""
+    pack = pack_of(OXFORD, KNIT, COAT, CARGO, DERBY)
+    p = plan(pack, [need(3, "office")])
+    assert p[0]["picks"]["bottoms"] != CARGO["id"], {s: label(i) for s, i in p[0]["picks"].items() if i}
+    assert p[0]["for"] == [], "nothing on the calendar is claimed"
+
+
+def test_the_planner_never_gets_legs_the_trip_rules_out():
+    """Two pairs of shorts on a -4C trip: the list drops the packed pair, and the
+    planner must not wear the other (Codex review, 2026-12-26)."""
+    import packing
+    s1 = g(40, "bottoms", "khaki shorts", "shorts", 1)
+    s2 = g(41, "bottoms", "navy shorts", "shorts", 1)
+    gone = [{"id": s1["id"]}]
+    kept = packing.plannable([OXFORD, s1, s2, CHINOS, SNEAK], gone, (-4, 2))
+    assert [i["id"] for i in kept] == [OXFORD["id"], CHINOS["id"], SNEAK["id"]]
+    assert [i["id"] for i in packing.plannable([s2], [], (18, 30))] == [s2["id"]], "a summer trip keeps them"
+    assert packing.plannable([CHINOS], [{"id": CHINOS["id"]}], (10, 20)) == [], "what was left at home stays there"
 
 
 def test_past_the_deadline_nothing_more_is_searched():

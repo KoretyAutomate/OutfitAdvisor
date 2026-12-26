@@ -540,7 +540,9 @@
       <p class="note" id="tripNote">Link your calendar and the advisor spots upcoming trips, then tells
         you what to pack — from the clothes you actually own, for the weather where you're going.
         To judge whether an event is a trip, its title, location text and dates are sent to your
-        own advisor server, which reads them and does not store them; notes are never sent. The
+        own advisor server, which reads them and does not store them; notes are never sent. For
+        the packing list, the events during a trip are read on this phone and only what each day
+        is for — an interview, a dinner — is sent, never their titles. The
         weather service only ever sees the destination city's coordinates. A calendar shared with
         you by someone else is read only if you tick it under Calendars.</p>
       <div id="tripErr" class="err"></div>
@@ -1998,7 +2000,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.68";
+const WEB_BUILD="1.69";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -4219,16 +4221,11 @@ function packPayload(trip){
   // a wear four days ago on a week-old trip has left its cooldown, and counting it
   // against the departure date hid clean clothes (the pre-push reviewer, 2026-09-10).
   const dep=Math.max(isoMs(trip.start),Date.now());
-  // group/type travel with the item: the packing prompt prints the type, and a trip
-  // list that cannot tell a shirt from a tee packs the wrong one for a business day.
-  return closet.map(i=>({id:i.id,label:i.label,category:i.category,group:i.group,
-    // Roles too: a ban "no sweater as a base" must still pack it as a mid layer,
-    // and the server can only see that from the roles (pre-push reviewer, 2026-10-11).
-    roles:normRoles(i.roles,i.category),
-    type:normType(i.type,i.group),colors:i.colors,
-    warmth:i.warmth,...itemScale(i),
-    formality:i.formality,waterproof:i.waterproof,...(i.sleeve?{sleeve:i.sleeve}:{}),
-    availableCount:packAvail(i,dep,!!trip.laundryBefore)}))
+  // Every garment as the daily advice sends it (itemMeta): group, type and roles for
+  // the list, and now the dress level, material, pattern and season the planned
+  // mornings are judged by — a level corrected on the phone must reach the interview
+  // morning (Codex review, 2026-12-26). Only the availability is the trip's own.
+  return closet.map(i=>({...itemMeta(i),availableCount:packAvail(i,dep,!!trip.laundryBefore)}))
     .filter(i=>i.availableCount>=1);
 }
 
@@ -5165,6 +5162,63 @@ function syncCityToGeo(){
   }
 }
 
+/* What a trip day is FOR, read from the calendar on the phone (user, 2026-12-26: "Check
+   if it's reading job interview associated with an office tour and a dinner" — it was
+   not, and the interview morning was dressed like any other). Only the KIND leaves the
+   phone, never a title: the server dresses each morning for it (tripplan.py) and tells
+   the packing model what to bring. NFKC first, as legRoute: a Japanese calendar may
+   write ＭＥＥＴＩＮＧ or 面接 in full width. */
+const TRIP_OCCASIONS=[
+  ["formal",/\b(weddings?|funerals?|memorial service|gala|black[\s-]?tie|ceremony|awards?)\b|結婚式|披露宴|葬儀|葬式|告別式|通夜|式典|授賞式/i],
+  ["interview",/\binterview(s|ing)?\b|面接|選考/i],
+  ["work",/\b(meetings?|presentations?|pitch|client|conference|summit|workshop|office (visit|tour)|company introduction|on-?site)\b|会議|打ち?合わ?せ|商談|プレゼン|会社説明|オフィス訪問/i],
+  ["dinner",/\b(dinners?|reception|banquet)\b|会食|ディナー|懇親会|食事会|レセプション|晩餐/i],
+];
+function occasionKinds(title){
+  const t=String(title||"").normalize("NFKC");
+  return TRIP_OCCASIONS.filter(([,re])=>re.test(t)).map(([k])=>k);
+}
+/* The calendar date of an instant where the trip is (the geocoder's zone), else here:
+   a 17:30 interview in Tokyo is 03:30 in New York, and on the Tokyo date. */
+function dateAt(ms,tz){
+  // Built from the parts, never the locale's display text: a WebView whose ICU writes
+  // en-CA as MM/DD/YYYY dropped every timed occasion (Codex review, 2026-12-26).
+  if(tz){ try{
+    const p=Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone:tz,year:"numeric",month:"2-digit",
+      day:"2-digit"}).formatToParts(new Date(ms)).map(x=>[x.type,x.value]));
+    if(/^\d{4}$/.test(p.year)&&/^\d{2}$/.test(p.month)&&/^\d{2}$/.test(p.day)) return `${p.year}-${p.month}-${p.day}`;
+  }catch(e){ /* an unknown zone: the phone's date */ } }
+  return dayISO(ms);
+}
+/* [{date, kind}] for the occurrences in the ticked calendars during the trip — not its
+   flights, which are what made it a trip. Occurrences, not event rows (readAllowedInstances,
+   Codex review 2026-12-26): a weekly meeting whose series began in March, or a conference
+   that began before the trip, is on the trip's days too. A timed one is on its date at
+   the destination; an all-day one as the native reader dates it (its `day`..`endDay`,
+   read in UTC — an all-day entry is a UTC midnight); either on every date it covers. Never
+   throws: no calendar, nothing ticked or no permission is a trip with no events. */
+async function tripOccasions(trip){
+  try{
+    const evs=await readAllowedInstances(isoMs(trip.start)-DAY_MS,isoMs(trip.end)+2*DAY_MS);
+    const out=new Map(), next=d=>new Date(Date.parse(d+"T00:00:00Z")+DAY_MS).toISOString().slice(0,10);
+    for(const e of evs){
+      if(!e||e.begin==null||e.eventId===trip.calId||e.eventId===trip.returnId||legRoute(e)) continue;
+      const found=occasionKinds(e.title); if(!found.length) continue;
+      // Every date it covers: a timed one from its start to its last minute at the
+      // destination (a four-day conference in hours, not only its first day — Codex
+      // review, 2026-12-26), an all-day one as the native reader dates it.
+      const first=e.allDay?e.day:dateAt(e.begin,trip.tz);
+      const last=e.allDay?(e.endDay||e.day):dateAt(Math.max(e.begin,(e.end||e.begin)-1),trip.tz);
+      // Only the trip's own dates are walked: a six-week secondment begun in December
+      // still covers a January trip (Codex review, 2026-12-26).
+      const from=first>trip.start?first:trip.start, to=last<trip.end?last:trip.end;
+      for(let d=from,n=0;d&&d<=to&&n<31;d=next(d),n++)
+        for(const kind of found) out.set(d+" "+kind,{date:d,kind});
+    }
+    return [...out.values()].slice(0,124);
+  }catch(e){ return []; }
+}
+
 /* ── packing list ── */
 let lastPack=null; // {trip, pack[]}
 async function openPacking(trip){
@@ -5178,7 +5232,7 @@ async function openPacking(trip){
   $("pkPacked").style.display="none"; $("pkPackedNote").style.display="none";
   $("packWrap").classList.add("show");
 
-  const cl=packPayload(trip);
+  const cl=packPayload(trip), occasions=await tripOccasions(trip);
   let d;
   try{
     const ctl=new AbortController(); const to=setTimeout(()=>ctl.abort(),120000);
@@ -5193,6 +5247,8 @@ async function openPacking(trip){
                 // how warm they run, and their rules.
                 tempOffset};
     if(cl.length) body.closet=cl;
+    // What each day is for — kinds only, never a title (tripOccasions).
+    if(occasions.length) body.occasions=occasions;
     if(cl.length&&userRules.length) body.rules=userRules.map(r=>({kind:r.kind,a:r.a,b:r.b||null,id:r.id,text:r.text}));
     // How far from home, so the server knows whether day 1 is spent in a cabin
     // (user, 2026-09-07: the list ignored the flight). A distance, not a place —
@@ -5260,7 +5316,10 @@ function renderPacking(trip,d){
         return `<div class="wearIt" data-pick="${esc(day.picks[k])}"><div class="ph">${ICONS[k]}</div>
           <div class="who">${esc(LABELS[k])}</div><div class="nm2">${esc(it?it.label:"")}</div></div>`;
       }).join("");
-      return `<div class="planDay"><div class="planHead">${esc(when)}${day.travel?' <span class="chip">travel day</span>':""}</div>
+      // What the server dressed the day for (tripplan.py): "an interview", "a dinner out".
+      const forWhat=(day.for||[]).filter(x=>x!=="travel");
+      return `<div class="planDay"><div class="planHead">${esc(when)}${day.travel?' <span class="chip">travel day</span>':""}${
+        forWhat.length?` <span class="chip">for ${esc(forWhat.join(" and "))}</span>`:""}</div>
         <div class="wear planWear">${tiles}</div></div>`;
     }).join(""):"";
   $("pkPlan").querySelectorAll(".wearIt[data-pick]").forEach(t=>{

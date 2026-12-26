@@ -60,6 +60,7 @@ import ruleparse
 import scale
 import shopping as shopping_llm
 import taste
+import tripplan
 import updates
 import vocab
 import weather
@@ -306,25 +307,23 @@ async def packing(req: PackingRequest):
 
     days, summary = wx["days"], wx["summary"]
     n = summary["nDays"]
-    # Counts are sized by the WHOLE trip, not by how far the forecast reaches: a
-    # 30-day trip starting today gets ~15 forecast days, and sizing the top-up and
-    # the wash schedule by those under-packed it (pre-push reviewer, 2026-09-07).
-    # From today when already under way: the days behind you need no clothes.
+    # Counts are sized by the WHOLE trip from today, not the ~15 forecast days: sized by
+    # those, a 30-day trip under-packed (pre-push reviewer, 2026-09-07).
     trip_days = (req.end - start).days + 1
 
     pack, gaps, text, closet_used = [], [], None, False
     plan: list[dict] = []
-    # The trip involves a cabin at all; once there, only the journey home does.
-    travel = trippack.is_travel(req.travelKm)
+    travel = trippack.is_travel(req.travelKm)   # a cabin at all; once there, only the way home
     if req.closet:
         items, felt = trippack.with_feedback([i.model_dump() for i in req.closet], days, summary,
                                              req.tempOffset, rules.clean_rules(req.rules))
+        span = (start.isoformat(), req.end.isoformat())
+        needs, on_trip = tripplan.needs_for(days, (span, req.type, list(req.styles)),
+                                            [o.model_dump(mode="json") for o in req.occasions], (travel, started))
         trip = packlist.Trip(req.gender, tuple(req.styles), req.type, travel=travel, started=started,
-                             days=trip_days, rules=tuple(rules.clean_rules(req.rules)))
-        result = await packlist.packing_list(*felt, trip, items)
-        if result is not None:
-            pack, gaps, text = result["pack"], result["gaps"], result["text"]
-            closet_used = True
+                             days=trip_days, rules=tuple(rules.clean_rules(req.rules)), on_trip=on_trip)
+        if (result := await packlist.packing_list(*felt, trip, items)) is not None:
+            pack, gaps, text, closet_used = result["pack"], result["gaps"], result["text"], True
             # The model lists at most two per category; the COUNT is made here, from the
             # wardrobe (user, 2026-09-07: "cannot be survived with 2 pants").
             lo, hi = trippack.trip_range(felt[1])
@@ -334,9 +333,10 @@ async def packing(req: PackingRequest):
             added = trippack.topup_line(before, trippack.counts(pack), trip_days, gone)
             if added and text:
                 text = f"• {added}\n{text}"
-            plan = trippack.validate_plan(result.get("plan"), days, pack, travel and not started)
-            plan = await asyncio.to_thread(trippack.keep_rules, plan, rules.clean_rules(req.rules),
-                                           items, pack, (lo, hi), felt[1])
+            # Never what the list left at home, nor legs the trip rules out (packing.plannable).
+            plan = await asyncio.to_thread(tripplan.dress_mornings, felt[0][:len(needs)], needs,
+                                           trippack.plannable(items, gone, (lo, hi)), pack,
+                                           (rules.clean_rules(req.rules), req.gender), t0 + tripplan.PLAN_BY_S)
 
             # Capacity reconciliation. The LLM cannot pack more than the user owns
             # (llm.py clamps qty), so a shortfall shows up as SILENCE — a 14-day

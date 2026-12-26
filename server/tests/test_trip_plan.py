@@ -332,6 +332,18 @@ def test_when_the_formal_shoes_cannot_go_the_nearest_level_does():
         assert d["footwear"] == DERBY["id"], (lo, d)
 
 
+def test_a_level_5_jacket_is_found_on_a_mild_event_day():
+    """The search's own target stops at 3, whose band holds no level-5 jacket; on a mild
+    day it finds a jacketless outfit first. The event's level is searched too (Codex
+    review, 2026-12-26)."""
+    tux = g(80, "mid", "black dinner jacket", "blazer", 3, group="outerwear", level=5)
+    closet = [OXFORD, tux, WOOL, DERBY]
+    for lvl, why in ((4, "an interview"), (5, "a formal event")):
+        d = plan(pack_of(*closet), [need(lvl, "office" if lvl == 4 else "", (why,))], closet=closet,
+                 days=[day("2027-01-11", 18, 22)])[0]["picks"]
+        assert d["mid"] == tux["id"] and d["base"] == OXFORD["id"], (lvl, d)
+
+
 def test_socks_are_never_the_shoes():
     socks = g(20, "footwear", "black socks", "socks", 1, count=6)
     pack = pack_of(OXFORD, KNIT, COAT, CHINOS, socks)

@@ -112,8 +112,8 @@ def _best(w: dict, items: list[dict], need: Need, ctx: tuple,
     day = check.Day.of(w, wd, pk.Prefs(rules=tuple(user_rules), prefers=habits, look=_look(need, gender, t0)))
     # Never above the office's 3 as the search's own target: no shirt is a 4, and at 4
     # the search wore a blazer over nothing rather than over a shirt a step below
-    # (2026-12-26; funnel.target_level's T-shirt under a sweater). A higher event is
-    # dressed by what it may choose from (_at_level).
+    # (2026-12-26). A higher event is dressed by what it may choose from (_at_level,
+    # _searchable).
     result = funnel.search(funnel.Ctx(day, min(need.level, 3), deadline=min(t0 + SEARCH_S, until)))
     return list(result.outfits)
 
@@ -213,6 +213,7 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     full = check.Day.of(w, pk._index(wearable), pk.Prefs(rules=tuple(user_rules), look=look))
     judge = ({i["id"] for i in top}, {i["id"]: i for i in wearable}, dry_owned, full)
     for pool in _distinct([top, wearable] if _event(need) else [top]):
+        pool = _searchable(pool, need)
         for whole in (False, True):
             for o in _best(w, pool if whole else [i for i in pool if i["id"] in packed], need, ctx,
                            packed if whole else frozenset()):
@@ -221,6 +222,16 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
             if best is not None and not any(_short(best, need, judge)):
                 return best
     return best
+
+
+def _searchable(items: list[dict], need: Need) -> list[dict]:
+    """The garments as the search at 3 is shown them: on a day held to a 4 or 5, a
+    garment above 4 is shown as a 4, or the 3's band leaves the dinner jacket out and a
+    mild evening finds a jacketless outfit first (Codex review, 2026-12-26). Judged at
+    its own level all the same (_short reads the garments as owned)."""
+    if not _event(need) or need.level < 4:
+        return items
+    return [{**i, "level": 4} if garment.level(i) > 4 else i for i in items]
 
 
 def _distinct(pools: list[list[dict]]) -> list[list[dict]]:

@@ -124,7 +124,7 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     whole wardrobe). What the morning goes out without (_bare); a hard issue (cold
     included: funnel._evaluate's tier 2-3, rank[1], or check.issues over the whole
     wardrobe); then, on a day with an event, how far it falls below the event's level
-    (_below); then wet feet, judged against the WHOLE wardrobe — a search of the
+    (_below: how many, then by how much); then wet feet, judged against the WHOLE wardrobe — a search of the
     suitcase alone cannot see the boots at home and calls its mesh pair fine (Codex
     review, 2026-12-26); then the rest of the weather tier (out of season, no knit under
     the coat: rank[0], [3]) and the layers short of the day ([6])."""
@@ -134,18 +134,21 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     # has the answer (Codex review, 2026-12-26; the search's last resort even serves
     # summer legs as fine when the garments it was given have nothing warmer).
     hard = o.rank[0] >= 2 or o.rank[1] > 0 or bool(check.hard(check.issues(o.picks, full)))
-    below = _below(o.picks, need, at_level, by_id) if _event(need) else 0
+    below, depth = _below(o.picks, need, at_level, by_id) if _event(need) else (0, 0)
     wet = dry_owned and garment.wets_through(by_id.get(o.picks.get("footwear")) or {})
-    return _bare(o.picks, by_id), hard, below, wet, o.rank[0], o.rank[3], o.rank[6]
+    return _bare(o.picks, by_id), hard, below, depth, wet, o.rank[0], o.rank[3], o.rank[6]
 
 
-def _below(p: dict, need: Need, at_level: set, by_id: dict) -> int:
-    """Shown garments under the event's level; at a 4 and above, also no tailored
-    jacket where they own one at the level (an interview in a shirt and a coat)."""
-    n = sum(1 for s, i in p.items() if i and s in funnel.VISIBLE and i not in at_level)
+def _below(p: dict, need: Need, at_level: set, by_id: dict) -> tuple[int, int]:
+    """Shown garments under the event's level — at a 4 and above, a missing tailored
+    jacket they own at the level counts as one (an interview in a shirt and a coat) —
+    then how FAR under, in levels: when the level-5 shoes cannot go, the derbies one
+    level short beat the sneakers two short (Codex review, 2026-12-26)."""
+    shown = [(s, by_id.get(i) or {}) for s, i in p.items() if i and s in funnel.VISIBLE and i not in at_level]
     jacket = any((by_id.get(i) or {}).get("type") in TAILORED for i in at_level)
     worn = any((by_id.get(p.get(s)) or {}).get("type") in TAILORED for s in ("mid", "outer"))
-    return n + (need.level >= 4 and jacket and not worn)
+    depth = sum(max(0, funnel.band(s, need.level, "office", 0)[0] - garment.level(g)) for s, g in shown if g)
+    return len(shown) + (need.level >= 4 and jacket and not worn), depth
 
 
 def _bare(p: dict, by_id: dict) -> int:

@@ -320,6 +320,18 @@ def test_their_rules_hold_on_every_planned_morning():
         assert d["picks"]["footwear"] != SNEAK["id"], d
 
 
+def test_when_the_formal_shoes_cannot_go_the_nearest_level_does():
+    """A formal 5 whose only level-5 shoes their rule keeps off a shirt: the derbies, a
+    level short, beat the sneakers two short (Codex review, 2026-12-26)."""
+    patent = g(70, "footwear", "black patent loafers", "loafers", 2, level=5)
+    ban = {"kind": "avoid_pair", "a": {"type": "shirt"}, "b": {"type": "loafers"}}
+    closet = [OXFORD, BLAZER, WOOL, patent, DERBY, SNEAK]
+    for lo, hi in ((14, 18), (4, 10)):
+        d = plan(pack_of(*closet), [need(5, "", ("a formal event",))], closet=closet,
+                 days=[day("2027-01-11", lo, hi)], rules=[ban])[0]["picks"]
+        assert d["footwear"] == DERBY["id"], (lo, d)
+
+
 def test_socks_are_never_the_shoes():
     socks = g(20, "footwear", "black socks", "socks", 1, count=6)
     pack = pack_of(OXFORD, KNIT, COAT, CHINOS, socks)

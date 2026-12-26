@@ -288,12 +288,16 @@ def shortfall(category: str, have: int, want: int, n_days: int) -> str:
 
 def plannable(items: list[dict], gone: list[dict], band: tuple) -> list[dict]:
     """What the planned mornings may wear (tripplan.dress_mornings): never what the list
-    left at home as too light, nor any leg garment the trip's weather rules out — the
-    same eligibility top_up packs by (Codex review, 2026-12-26: a second pair of shorts
-    replaced the first on a -4C trip)."""
-    out = {g["id"] for g in gone}
-    return [i for i in items if i["id"] not in out and (i["category"] not in LEGS or suits(i, i["category"], *band))
-            and not (i["category"] == "base" and i.get("group") == "onepiece" and not suits(i, "base", *band))]
+    left at home as too light, nor any trousers, shoes or dress too thin for even the
+    trip's warmest day — the cold side only, as too_thin judges: a second pair of shorts
+    replaced the first on a -4C trip, and warm trousers on a hot trip are the daily
+    search's own fallback when nothing cooler is owned (Codex review, 2026-12-26)."""
+    out, hi = {g["id"] for g in gone}, band[1]
+
+    def thin(i: dict) -> bool:
+        legs = i["category"] in LEGS or (i["category"] == "base" and i.get("group") == "onepiece")
+        return legs and wearable(i) and hi is not None and scale.too_cold_for_legs(i, hi)
+    return [i for i in items if i["id"] not in out and not thin(i)]
 
 
 def wash_days(n_days: int, have: int, want: int) -> int:

@@ -86,9 +86,16 @@ def day_needs(dates: list[str], occasions: list[dict], trip_type: str, styles: l
     return out
 
 
-def _weather(d: dict) -> dict:
-    """A trip day as the daily advice's weather: dressed for its low through its high."""
-    return {**d, "planLo": d["lo"], "planHi": d["hi"], "swing": d["hi"] - d["lo"]}
+CABIN_C = 20   # a plane or a long train's cabin, as the packing prompt has told the model since 2026-09-07
+
+
+def _weather(d: dict, travel: bool = False) -> dict:
+    """A trip day as the daily advice's weather: dressed for its low through its high.
+    A travel day's low is also the cabin's — hours sitting at about 20C — so a hot
+    destination still gets a layer that comes off, and the high is still the arrival's
+    (user, 2026-09-07; Codex review, 2026-12-26: a T-shirt and shorts for a flight)."""
+    lo = min(d["lo"], CABIN_C) if travel else d["lo"]
+    return {**d, "planLo": lo, "planHi": d["hi"], "swing": d["hi"] - lo}
 
 
 def _look(need: Need, gender: str, t0: float) -> style.Look:
@@ -257,7 +264,7 @@ def dress_mornings(days: list[dict], needs: list[Need], items: list[dict], pack:
     ago: dict[str, int] = {}
     out = []
     for d, need in zip(days, needs, strict=False):
-        w = _weather(d)
+        w = _weather(d, need.travel)
         packed = {p["id"] for p in pack}
         ctx = (user_rules, gender, ago, until)
         mine = _dress(w, wearable, packed, need, ctx)

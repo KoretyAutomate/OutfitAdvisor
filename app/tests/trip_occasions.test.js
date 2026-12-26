@@ -89,6 +89,13 @@ const EVENTS = [
     ev(`dateAt(${inst}, "Asia/Tokyo")`) === "2027-01-13", ev(`dateAt(${inst}, "Asia/Tokyo")`));
   check("and the New York date in New York", ev(`dateAt(${inst}, "America/New_York")`) === "2027-01-12");
   check("an unknown zone falls back to the phone's date", ev(`dateAt(${inst}, "Not/AZone")`) === ev(`dayISO(${inst})`));
+  // A WebView whose ICU writes en-CA month first: the date is still ISO (Codex review).
+  ev(`window.__RealDTF = Intl.DateTimeFormat;
+      Intl.DateTimeFormat = function(loc, o) { const f = new __RealDTF("en-US", o);
+        return { format: d => f.format(d), formatToParts: d => f.formatToParts(d) }; };`);
+  const mdy = ev(`dateAt(${inst}, "Asia/Tokyo")`);
+  ev(`Intl.DateTimeFormat = __RealDTF`);
+  check("a month-first locale still gives YYYY-MM-DD", mdy === "2027-01-13", mdy);
 
   console.log("\n--- 3. the packing request carries kinds, never titles ----------");
   ev(`

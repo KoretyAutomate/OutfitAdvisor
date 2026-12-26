@@ -302,6 +302,12 @@ def test_the_planner_never_gets_legs_the_trip_rules_out():
     assert [i["id"] for i in kept] == [OXFORD["id"], CHINOS["id"], SNEAK["id"]]
     assert [i["id"] for i in packing.plannable([s2], [], (18, 30))] == [s2["id"]], "a summer trip keeps them"
     assert packing.plannable([CHINOS], [{"id": CHINOS["id"]}], (10, 20)) == [], "what was left at home stays there"
+    # The cold side only: warm trousers and boots on a hot trip are kept (Codex review).
+    boots = g(42, "footwear", "brown leather boots", "boots", 4)
+    kept = packing.plannable([TEE, WOOL, boots], [], (28, 34))
+    assert [i["id"] for i in kept] == [TEE["id"], WOOL["id"], boots["id"]]
+    hot = plan(pack_of(TEE, WOOL, boots), [need(2, "")], closet=kept, days=[day("2027-07-11", 28, 34)])[0]["picks"]
+    assert hot["bottoms"] == WOOL["id"] and hot["footwear"] == boots["id"], hot
 
 
 def test_past_the_deadline_nothing_more_is_searched():
@@ -342,6 +348,21 @@ def test_a_level_5_jacket_is_found_on_a_mild_event_day():
         d = plan(pack_of(*closet), [need(lvl, "office" if lvl == 4 else "", (why,))], closet=closet,
                  days=[day("2027-01-11", 18, 22)])[0]["picks"]
         assert d["mid"] == tux["id"] and d["base"] == OXFORD["id"], (lvl, d)
+
+
+def test_a_flight_to_the_heat_keeps_a_layer_for_the_cabin():
+    """28-34C on arrival, hours in a 20C cabin first: the travel morning carries the
+    packed sweater; the same day at the destination does not (Codex review)."""
+    shorts = g(90, "bottoms", "khaki shorts", "shorts", 1)
+    closet = [TEE, KNIT, CHINOS, shorts, SNEAK]
+    hot = [day("2027-07-11", 28, 34)]
+    fly = plan(pack_of(*closet), [need(2, "", ("travel",), True)], closet=closet, days=hot)[0]["picks"]
+    stay = plan(pack_of(*closet), [need(2, "")], closet=closet, days=hot)[0]["picks"]
+    assert fly["mid"] == KNIT["id"] and stay["mid"] is None, (fly, stay)
+    w = tripplan._weather(day("2027-07-11", 28, 34), travel=True)
+    assert (w["planLo"], w["planHi"], w["swing"]) == (20, 34, 14), "the arrival's high stays"
+    cold = tripplan._weather(day("2027-01-11", -2, 4), travel=True)
+    assert cold["planLo"] == -2, "a cold low is colder than the cabin"
 
 
 def test_socks_are_never_the_shoes():

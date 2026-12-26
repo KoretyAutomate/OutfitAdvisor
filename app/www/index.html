@@ -5181,8 +5181,13 @@ function occasionKinds(title){
 /* The calendar date of an instant where the trip is (the geocoder's zone), else here:
    a 17:30 interview in Tokyo is 03:30 in New York, and on the Tokyo date. */
 function dateAt(ms,tz){
-  if(tz){ try{ return new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"})
-    .format(new Date(ms)); }catch(e){ /* an unknown zone: the phone's date */ } }
+  // Built from the parts, never the locale's display text: a WebView whose ICU writes
+  // en-CA as MM/DD/YYYY dropped every timed occasion (Codex review, 2026-12-26).
+  if(tz){ try{
+    const p=Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone:tz,year:"numeric",month:"2-digit",
+      day:"2-digit"}).formatToParts(new Date(ms)).map(x=>[x.type,x.value]));
+    if(/^\d{4}$/.test(p.year)&&/^\d{2}$/.test(p.month)&&/^\d{2}$/.test(p.day)) return `${p.year}-${p.month}-${p.day}`;
+  }catch(e){ /* an unknown zone: the phone's date */ } }
   return dayISO(ms);
 }
 /* [{date, kind}] for the occurrences in the ticked calendars during the trip — not its

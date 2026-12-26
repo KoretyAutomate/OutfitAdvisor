@@ -6,7 +6,7 @@ count rule wanted five, and nothing in code closed the gap — so the bound beca
 the answer. This module holds what the packing route needs to be honest without
 trusting the model to count: how many of a category a trip needs, a top-up that
 fills the list from what the wardrobe has, wording for a real shortfall, whether a
-trip involves a travel day, and validation of the model's first-days plan.
+trip involves a travel day. The first mornings are tripplan.py's (2026-12-26).
 
 Split out of app.py, which sits at the line ceiling.
 """
@@ -14,14 +14,10 @@ import itertools
 import logging
 import math
 
-import check
 import garment
-import layers
-import picks as pk
 import rules
 import scale
-import sleeves
-from vocab import CATEGORIES, NON_SLOT_TYPES
+from vocab import NON_SLOT_TYPES
 
 log = logging.getLogger("outfit.llm")
 
@@ -31,10 +27,6 @@ SCALING = ("inner", "base", "bottoms")
 # From this far away a trip starts and ends in a cabin: a flight, or a long train.
 # Under it you drive or ride an hour and step out dressed for the destination.
 TRAVEL_KM = 300
-
-# How many of the first mornings the model is asked to lay out.
-PLAN_DAYS = 3
-
 
 def needed(category: str, n_days: int) -> int:
     """How many of a category a trip actually needs, given its length."""
@@ -292,267 +284,6 @@ def shortfall(category: str, have: int, want: int, n_days: int) -> str:
     every = max(2, round(n_days * have / want))
     unit = "pairs" if category == "bottoms" else "tops"
     return f"{have} {unit} for {n_days} days — a wash every ~{every} days"
-
-
-def validate_plan(raw: object, days: list[dict], pack: list[dict], travel: bool,
-                  k: int = PLAN_DAYS) -> list[dict]:
-    """The model's first-days plan, kept only where it names packed items.
-
-    One entry per day for the first k days, each slot an id from `pack` whose
-    category matches the slot, else null. A day that names nothing packed is
-    dropped rather than invented. Day 1 is the travel day when the trip has one.
-    """
-    packed = {p["id"]: p for p in pack}
-    k = min(k, len(days))
-    out: list[dict] = []
-    entries = raw if isinstance(raw, list) else []
-    for i in range(k):
-        entry = entries[i] if i < len(entries) and isinstance(entries[i], dict) else {}
-        picks: dict[str, str | None] = {}
-        refill = []
-        was: dict[str, str] = {}   # what the plan wore there: the judge's baseline
-        for slot in CATEGORIES:
-            iid = entry.get(slot)
-            ok = isinstance(iid, str) and iid in packed and packed[iid]["category"] == slot
-            picks[slot] = iid if ok else None
-            # Trousers or shoes the list no longer holds (top_up drops summer legs from
-            # a winter trip): keep_rules refills the slot from what IS packed, within
-            # their rules, so a planned morning never goes out without them (pre-push
-            # gate, 2026-11-21).
-            if slot in LEGS and isinstance(iid, str) and not ok:
-                refill.append(slot)
-                was[slot] = iid
-        # A morning of only summer legs is empty until its refill: kept for keep_rules
-        # to dress, which drops it if nothing can (pre-push gate, 2026-11-24).
-        if not any(picks.values()) and not refill:
-            continue
-        day = {"date": days[i]["date"], "travel": bool(travel and i == 0), "picks": picks}
-        out.append({**day, "_refill": refill, "_was": was} if refill else day)
-    if len(out) < k:
-        log.info("packing plan: %s of %s days usable", len(out), k)
-    return out
-
-
-def keep_rules(plan: list[dict], user_rules: list[dict], items: list[dict],
-               pack: list[dict] | None = None, band: tuple | None = None, summary: dict | None = None) -> list[dict]:
-    """The planned mornings held to the wearer's rules (pre-push reviewer, 2026-10-11):
-    packing both halves of a banned pair is fine, wearing them together on a planned
-    morning is not — the blamed garment comes off that morning; a morning with
-    nothing left is dropped. A slot validate_plan marked for refilling gets the first
-    packed garment of its kind that keeps every rule with the rest of the morning,
-    rotated by day so three mornings don't all wear the same pair. Where nothing
-    packed completes the morning, a suitable garment they own (`band`, the trip's
-    lo/hi) joins the list for it: checked against the WHOLE planned morning, coat and
-    all, which the list-level heuristics in top_up could only approximate (pre-push
-    gate, 2026-11-24: boots banned with the planned coat left the morning barefoot)."""
-    by_item = {i["id"]: i for i in items}
-    pack = pack if pack is not None else []
-    packed = {p["id"] for p in pack}
-    # The daily advice's own judge for a repaired morning (check.issues on the trip's
-    # coldest and warmest day): warmth, layering, legs, a dress over trousers, all at
-    # once (pre-push gate, 2026-11-24: one rule at a time kept missing the next).
-    # The trip's snow and rain too (weather.summarize), or a repair could swap the
-    # waterproof pair for loafers on a snowy trip (pre-push gate, 2026-11-24).
-    wet = {"isSnow": bool((summary or {}).get("isSnow")), "isRain": bool((summary or {}).get("isRain"))}
-    judge = None
-    if band and None not in band:
-        w = {"lo": band[0], "hi": band[1], "planLo": band[0], "planHi": band[1], **wet}
-        prefs = pk.Prefs(rules=tuple(user_rules))
-        # Two wardrobes: the whole closet for the morning as planned (its dropped sandals
-        # in it), and what the trip can wear for a repair, so the dropped sandals are no
-        # "cooler alternative" that refuses the boots (pre-push gate, 2026-11-24).
-        # Never socks, pyjamas or briefs: they fill no outfit slot, so they are no "cooler
-        # shoes" either (vocab.NON_SLOT_TYPES, as the daily advice leaves them out).
-        dressable = [i for i in items if wearable(i)]
-        trip = [i for i in dressable if i["id"] in packed or suits(i, i["category"], *band)]
-        judge = (check.Day.of(w, pk._index(dressable), prefs), check.Day.of(w, pk._index(trip), prefs))
-    # Shoes that keep the wet out first (pre-push gate, 2026-11-24: mesh replaced
-    # waterproof sandals on a rainy cold trip while waterproof boots stayed home). Tops
-    # and layers too: an owned oxford for boots banned with every packed tee.
-    spare = {s: [i["id"] for i in sorted(wearable_for(items, s, *band), key=garment.wets_through)
-                 if i["id"] not in packed] for s in (*LEGS, "base", "mid", "outer", "inner")} if band else {}
-    out = []
-    for n, day in enumerate(plan):
-        picks = dict(day["picks"])
-        # The morning's own rule breaks first, so an unrelated banned pair cannot veto
-        # every replacement (pre-push gate, 2026-11-21).
-        for _ in CATEGORIES:
-            broken = rules.violations(user_rules, picks, by_item)
-            if not broken:
-                break
-            picks[broken[0]["slot"]] = None
-        got = _refill(day, picks, (pack, spare, band, judge), user_rules, by_item, n)
-        before = dict(picks)
-        picks.update(got)
-        for slot, iid in got.items():   # only a garment brought in, never one kept as planned
-            if iid and iid != before.get(slot) and iid not in {p["id"] for p in pack}:
-                pack.append({"id": iid, "category": slot, "label": by_item[iid]["label"], "qty": 1,
-                             "why": "to complete a planned morning"})
-        day = {k: v for k, v in day.items() if k not in ("_refill", "_was")}
-        if any(picks.values()):
-            out.append({**day, "picks": picks})
-    return out
-
-
-def _refill(day: dict, picks: dict, pool: tuple, user_rules: list[dict], by_item: dict, n: int) -> dict:
-    """The replacements for a morning's marked slots, chosen TOGETHER: trousers picked
-    first could rule out the only shoes another pair goes with (pre-push gate,
-    2026-11-21). The other leg slot may change too, to a packed pair that goes: boots
-    kept from the plan but banned with the only warm trousers left the morning without
-    any (pre-push gate, 2026-11-24); kept where it goes, since it is what was planned.
-    The first combination keeping every rule with every marked slot filled, else the
-    one filling most; each slot's packed garments rotated by day `n`. Never trousers
-    under a one-piece. `pool`: (the packed list, {slot: suitable unpacked ids}, the
-    trip's (lo, hi) or None), the unpacked tried only after every packed garment."""
-    pack, spare, band, judge = pool
-    onepiece = (by_item.get(picks.get("base")) or {}).get("group") == "onepiece"
-    slots = [s for s in day.get("_refill", ()) if not (s == "bottoms" and onepiece)]
-    # The rest of the morning may change too, to a packed garment of its kind: trousers
-    # and shoes (2026-11-24), and a top or layer a replacement is banned with — boots
-    # banned with the tee, an oxford packed beside it (pre-push gate, 2026-11-24).
-    # An accessory is optional: it may come off for the shoes (a brown belt banned with
-    # the only boots; pre-push gate, 2026-11-24).
-    # The undershirt likewise, as it may be left off any day (picks._SHEDDABLE).
-    extra = [s for s, i in picks.items() if i and s not in slots
-             and ((by_item.get(i) or {}).get("group") == "accessories" or s in ("inner", "mid", "outer")
-                  # the top too, where the judge can tell a cardigan worn as the top suffices
-                  # (never a dress: its legs would go with it; fallback._rank keeps them)
-                  or (s == "base" and judge is not None and not onepiece))]
-    # An empty mid or outer layer may take a packed one, to make up the warmth of an
-    # undershirt that had to come off (pre-push gate, 2026-11-24).
-    kept = [s for s in (*LEGS, "base", "mid", "outer", "inner") if s not in slots
-            and (picks.get(s) or s in ("mid", "outer", "inner", "base"))   # an empty torso slot may fill
-            and not (s == "bottoms" and onepiece)]   # a dress may swap for a dress
-    kept += [s for s in extra if s not in kept]   # each slot searched once (pre-push gate, 2026-11-24)
-    # The refilled slots first, so a replacement that clashes with the plan is cut at once
-    # and the change it needs found within budget (pre-push gate, 2026-11-24: 20 knits
-    # and 15 coats ran it out before a packed oxford was tried); each kept slot then
-    # tries its planned garment first.
-    names = slots + kept
-    options = []
-    for slot in names:
-        # Packed swap-ins meet the trip's weather like the unpacked do (a packed sundress
-        # for a wool dress on a cold trip; pre-push gate, 2026-11-24).
-        kind = [p["id"] for p in pack if p["category"] == slot and wearable(by_item.get(p["id"]))
-                and (not band or suits(by_item[p["id"]], slot, *band))]
-        turn = kind[n % len(kind):] + kind[:n % len(kind)] if kind else []
-        more_ids = list(spare.get(slot, ()))
-        if slot == "footwear":   # dry pairs first, packed or not, then packed before home
-            both = sorted([*turn, *more_ids], key=lambda i: garment.wets_through(by_item[i]))
-            turn, more_ids = both, []
-        more = more_ids
-        # A top for a top, a dress for a dress; a dress for a top only where the trousers
-        # are being refilled, and the judge then wants them empty (pre-push gate, 2026-11-24).
-        if slot == "base" and not ("bottoms" in slots and judge):
-            turn, more = ([i for i in ids if (by_item[i].get("group") == "onepiece") == onepiece]
-                          for ids in (turn, more))
-        options.append([*turn, *more, None] if slot in slots
-                       else [picks.get(slot), *(i for i in [*turn, *more] if i != picks.get(slot)),
-                             *([None] if slot in extra else [])])
-    fixed = {k: v for k, v in picks.items() if k not in names}
-    # Judged against the morning as planned, the dropped garments in it: emptied, its
-    # slots raise issues (no snow boots) the repair would then be allowed to keep.
-    planned = {**picks, **{k: v for k, v in (day.get("_was") or {}).items() if v in by_item}}
-    base = (fixed, len(slots), planned, (band, judge))
-    # First every replacement with the plan kept as it is; only then may it change.
-    wet = bool(judge and judge[1].w.get("isRain"))
-
-    def done(r: dict) -> tuple:
-        """Refilled slots filled (empty trousers under a dress count), then, on a wet
-        trip, shoes that keep the rain out (pre-push gate, 2026-11-24: mesh that went
-        with the planned tee stopped the search for boots with a packed oxford)."""
-        dress = (by_item.get({**picks, **r}.get("base")) or {}).get("group") == "onepiece"
-        dry = not (wet and r.get("footwear") and garment.wets_through(by_item[r["footwear"]]))
-        return sum(1 for x in slots if r.get(x) or (x == "bottoms" and dress)), dry
-    got = _search(names, [o if i < len(slots) else o[:1] for i, o in enumerate(options)], base, user_rules, by_item)
-    if done(got) < (len(slots), True):
-        wider = _search(names, options, base, user_rules, by_item)
-        # The wider walk can run out of budget with less: keep whichever does better.
-        if done(wider) > done(got):
-            got = wider
-    # Only what is decided: an empty layer left empty is no change to report.
-    return {k: v for k, v in got.items() if k in slots or v or picks.get(k)}
-
-
-REFILL_NODES = 4000   # partial mornings tried at most, so one morning never stalls a request
-
-
-def _search(names: list, options: list, base: tuple, user_rules: list[dict], by_item: dict) -> dict:
-    """Depth first over the slots in order, each slot's options in order: a partial
-    morning that already breaks a rule is cut (the fixed garments and those chosen so
-    far only gain rules as more are added), and a branch that cannot fill more marked
-    slots than the best in hand is cut. The first full fill wins; bounded by
-    REFILL_NODES (pre-push gate, 2026-11-24: the full product of tops and layers took
-    nine seconds on a 95-garment closet). Nothing legal at all: refill nothing."""
-    fixed, n_marked, planned, (band, judge) = base   # the first n_marked names are refilled
-    # The judge's hard issues the plan already has may stay; a repair adds none, save a
-    # slot left empty for want of anything that goes (a partial refill beats none).
-    allowed = (check.hard(check.issues(planned, judge[0])) | {f"no-{s}" for s in names[:n_marked]}) if judge else set()
-    # Layering and warmth judged only where the planned morning itself, whole, passes
-    # them: a plan that already breaks one must still get its shoes (pre-push gate,
-    # 2026-11-24: judged on `fixed` alone it saw an empty torso).
-    def mislayered(p: dict) -> bool:   # sleeves, stacking, or an undershirt under a tee
-        return bool(sleeves.sleeve_clashes(p, by_item) or check.stacked(p, by_item)
-                    or (p.get("inner") and p.get("base") and check.tee_base(p, by_item)))
-    layered = not mislayered(planned)
-    cold = band[0] if band and band[0] is not None else None
-
-    def warmest(p: dict) -> float:
-        """The coldest day the torso's warmest garment answers to, on that garment's own
-        scale (scale.garment_temp: raw grades differ across scales). Lower is warmer."""
-        return min((scale.garment_temp(by_item.get(p[t]) or {}) for t in ("inner", "base", "mid", "outer")
-                    if p.get(t)), default=99.0)
-    floor = warmest(planned)
-    best: list = [(-1, False), {}]
-    nodes = [0]
-    # On a wet trip dry shoes are part of the goal: a complete morning in mesh is held
-    # while the walk looks on for a dry one (pre-push gate, 2026-11-24).
-    rainy = bool(judge and judge[1].w.get("isRain"))
-
-    def dry(p: dict) -> bool:
-        f = p.get("footwear")
-        return not (rainy and f and garment.wets_through(by_item.get(f) or {}))
-
-    def onepiece(p: dict) -> bool:
-        return (by_item.get(p.get("base")) or {}).get("group") == "onepiece"
-
-    def filled(p: dict) -> int:
-        """Refilled slots filled; trousers left empty under a dress count, the dress being
-        the legs. Optimistic on a partial morning: an empty slot may still be filled, and
-        empty trousers may still get a dress."""
-        return sum(1 for s in names[:n_marked]
-                   if s not in p or p[s] or (s == "bottoms" and (onepiece({**fixed, **p}) or "base" not in p)))
-
-    def go(k: int, partial: dict) -> bool:
-        if (filled(partial), "footwear" not in partial or dry(partial)) <= best[0]:
-            return False
-        if k == len(names):
-            # A swapped torso is never colder than the plan, unless warm enough for the
-            # trip's coldest day anyway (a warmth-1 jacket for a warm coat banned with the
-            # boots; pre-push gate, 2026-11-24).
-            whole = {**fixed, **partial}
-            if warmest(whole) > floor and not (cold is not None and layers._still_warm(whole, by_item, cold)):
-                return False
-            if judge and check.hard(check.issues(whole, judge[1])) - allowed:
-                return False
-            best[0], best[1] = (filled(partial), dry(partial)), dict(partial)
-            return best[0] == (n_marked, True)
-        for choice in options[k]:
-            nodes[0] += 1
-            if nodes[0] > REFILL_NODES:
-                return True
-            trial = {**partial, names[k]: choice}
-            whole = {**fixed, **trial}
-            # Their rules, and the layering the daily advice refuses: no long sleeves
-            # under a short-sleeved knit, no layer stacked wrong (pre-push gate, 2026-11-24).
-            # Nor an undershirt under a tee (check's hard inner-tee; it may come off).
-            if rules.violations(user_rules, whole, by_item) or (layered and mislayered(whole)):
-                continue
-            if go(k + 1, trial):
-                return True
-        return False
-    go(0, {})
-    return best[1] if best[0][0] >= 0 else {}
 
 
 def wash_days(n_days: int, have: int, want: int) -> int:

@@ -10,8 +10,7 @@ nothing closed the gap. Pinned here:
      don't own";
   3. the TRAVEL DAY — said in the prompt only when the trip is far, and marked
      on day 1 of the plan;
-  4. the PLAN — first mornings kept only where they name packed items, in the
-     slot of their own category; nothing invented;
+  4. the PLAN — now tripplan.py's (test_trip_plan.py); here only its wiring;
   5. the WIRING through /packing.
 """
 import asyncio
@@ -201,33 +200,7 @@ def test_the_travel_day_is_said_only_when_the_trip_is_far():
     near = packlist._pack_prompt((d, summ), packlist.Trip("man", ("casual",), "business", travel=False), BOTTOMS)
     assert "TRAVEL DAYS: day 1 (2026-10-12)" in far and "cabin" in far
     assert "TRAVEL DAYS" not in near
-    assert '"plan": [one object per day for the FIRST 3 days' in far
-
-
-def test_the_plan_keeps_only_packed_items_in_their_own_slot():
-    pack = packed("itm-00000001", "itm-00000010", "itm-00000030")
-    raw = [
-        {"base": "itm-00000010", "bottoms": "itm-00000001", "footwear": "itm-00000030"},
-        {"base": "itm-00000011", "bottoms": "itm-00000001"},          # tee 1 was NOT packed
-        {"bottoms": "itm-00000010", "footwear": "itm-00000030"},      # a tee in the bottoms slot
-        {"base": "itm-00000010"},                                     # a 4th day nobody asked for
-    ]
-    plan = packing.validate_plan(raw, days(15), pack, travel=True)
-    assert [p["date"] for p in plan] == ["2026-10-12", "2026-10-13", "2026-10-14"]
-    assert plan[0]["travel"] is True and plan[1]["travel"] is False
-    assert plan[0]["picks"]["base"] == "itm-00000010"
-    assert plan[1]["picks"]["base"] is None, "an unpacked id is dropped, not trusted"
-    assert plan[2]["picks"]["bottoms"] is None and plan[2]["picks"]["footwear"] == "itm-00000030"
-
-
-def test_a_day_that_names_nothing_packed_is_dropped_not_invented():
-    plan = packing.validate_plan([{"base": "nope"}, {}], days(5), packed("itm-00000001"), travel=False)
-    assert plan == []
-
-
-def test_garbage_plans_are_harmless():
-    assert packing.validate_plan("nonsense", days(3), packed("itm-00000001"), travel=False) == []
-    assert packing.validate_plan(None, days(3), [], travel=True) == []
+    assert '"plan"' not in far, "the mornings are tripplan.py's (2026-12-26)"
 
 
 # ── 5. the wiring ─────────────────────────────────────────────────────────────
@@ -289,11 +262,15 @@ def test_nothing_added_means_no_line():
 
 
 def test_the_plan_comes_back_with_the_travel_day_first(api):
+    """The mornings are the daily advisor's from the pack (tripplan.py), never the
+    model's: the fake reply still carries a plan, and none of it is read."""
     d = api.post("/packing", json=_req()).json()
     assert d["travel"] is True
-    assert len(d["plan"]) == 3 and d["plan"][0]["travel"] is True
-    assert d["plan"][0]["picks"]["bottoms"] == "itm-00000001"
+    assert len(d["plan"]) == 3 and d["plan"][0]["travel"] is True and d["plan"][0]["for"] == ["travel"]
+    packed = {p["id"] for p in d["pack"]}
+    assert all(i in packed for day in d["plan"] for i in day["picks"].values() if i)
     assert "TRAVEL DAYS" in api.seen["prompts"][0]
+    assert '"plan"' not in api.seen["prompts"][0], "the model is no longer asked for the mornings"
 
 
 def test_a_short_wardrobe_is_told_how_often_to_wash(api):
@@ -343,18 +320,6 @@ def test_the_computed_shortfall_replaces_the_models_gap_for_that_category(monkey
     bottoms = [g for g in d["gaps"] if g["category"] == "bottoms"]
     assert len(bottoms) == 1 and bottoms[0]["need"] == "2 pairs for 15 days — a wash every ~6 days"
     assert any(g["category"] == "outer" for g in d["gaps"]), "the model's other gaps stay"
-
-
-def test_the_plan_is_validated_against_the_final_pack():
-    """An id the model put in the plan but not in pack is dropped even though it is
-    owned — the plan may only reference what is being packed."""
-    pack = packed("itm-00000001")
-    plan = packing.validate_plan([{"bottoms": "itm-00000002"}], days(3), pack, travel=False)
-    # The unpacked trousers are dropped; the morning is kept only to be refilled from
-    # the pack (2026-11-24), and the finished plan names packed ids alone.
-    assert all(v is None for d in plan for v in d["picks"].values()) and plan[0]["_refill"] == ["bottoms"]
-    final = packing.keep_rules(plan, [], BOTTOMS, pack)
-    assert final and all(v in {p["id"] for p in pack} for d in final for v in d["picks"].values() if v)
 
 
 def test_tip_carries_no_emoji():
@@ -417,66 +382,6 @@ def test_a_garment_banned_in_one_role_still_packs_for_another():
     assert kept[0]["category"] == "mid", "filed in a role it may play, so counting never uses it as a base"
 
 
-def test_a_planned_morning_never_wears_a_banned_pair():
-    """Raised by the pre-push reviewer, 2026-10-11: both may be packed, not worn together."""
-    items = [{"id": "itm-under001", "category": "inner", "type": "undershirt", "colors": ["white"]},
-             {"id": "itm-tee00001", "category": "base", "type": "t_shirt", "colors": ["white"]}]
-    pair = {"kind": "avoid_pair", "a": {"type": "undershirt"}, "b": {"type": "t_shirt"}}
-    plan = [{"date": "2026-10-20", "travel": False, "picks": {"inner": "itm-under001", "base": "itm-tee00001"}}]
-    kept = packing.keep_rules(plan, [pair], items)
-    assert kept[0]["picks"]["base"] == "itm-tee00001" and kept[0]["picks"]["inner"] is None
-
-
-# ── a planned morning keeps its trousers when summer legs leave the list (2026-11-21) ──
-
-def _winter_plan(pack_items, rules_=(), raw=None):
-    shorts = dict(item(50, "bottoms", "shorts", typ="shorts"), warmth=1)
-    closet = [shorts, *pack_items, *TOPS[:3], *SHOES]
-    pack = [{"id": shorts["id"], "category": "bottoms", "label": "shorts", "qty": 1, "why": "x"},
-            {"id": TOPS[0]["id"], "category": "base", "label": "tee 0", "qty": 3, "why": "x"},
-            {"id": SHOES[0]["id"], "category": "footwear", "label": "white sneakers", "qty": 1, "why": "x"}]
-    # Six days: two pairs of trousers packed (ceil(6/3)); the plan covers the first three.
-    pack = packing.top_up(pack, closet, 6, ["casual"], band=(-2, 6))
-    raw = raw or [{"base": TOPS[0]["id"], "bottoms": shorts["id"], "footwear": SHOES[0]["id"]}] * 3
-    plan = packing.validate_plan(raw, days(3), pack, travel=False)
-    return packing.keep_rules(plan, list(rules_), closet, pack), pack
-
-
-def test_a_planned_morning_gets_the_packed_trousers_in_place_of_the_dropped_shorts():
-    warm = [dict(item(41, "bottoms", "wool trousers", typ="trousers"), warmth=4)]
-    plan, pack = _winter_plan(warm)
-    assert all(d["picks"]["bottoms"] == warm[0]["id"] for d in plan), plan
-    assert all("_refill" not in d for d in plan), "the marker never leaves the server"
-
-
-def test_the_refill_rotates_through_the_packed_pairs():
-    warm = [dict(item(41 + k, "bottoms", f"wool trousers {k}", typ="trousers"), warmth=4) for k in range(2)]
-    plan, pack = _winter_plan(warm)
-    assert len({d["picks"]["bottoms"] for d in plan}) == 2, plan
-
-
-def test_the_refill_keeps_their_rules():
-    navy = dict(item(41, "bottoms", "navy wool trousers", typ="trousers"), warmth=4)
-    grey = dict(item(42, "bottoms", "grey wool trousers", typ="trousers"), warmth=4, colors=["grey"])
-    ban = {"kind": "avoid_pair", "a": {"type": "trousers", "color": "navy"}, "b": {"type": "t_shirt"}}
-    plan, pack = _winter_plan([navy, grey], [ban])
-    assert all(d["picks"]["bottoms"] == grey["id"] for d in plan), plan
-
-
-def test_a_dress_morning_is_not_given_trousers():
-    dress = dict(item(70, "base", "knit dress", typ="dress"), group="onepiece", warmth=3)
-    warm = [dict(item(41, "bottoms", "wool trousers", typ="trousers"), warmth=4), dress]
-    raw = [{"base": dress["id"], "bottoms": "itm-00000050", "footwear": SHOES[0]["id"]}]
-    shorts = dict(item(50, "bottoms", "shorts", typ="shorts"), warmth=1)
-    pack = [{"id": dress["id"], "category": "base", "label": "knit dress", "qty": 1, "why": "x"},
-            {"id": shorts["id"], "category": "bottoms", "label": "shorts", "qty": 1, "why": "x"},
-            {"id": SHOES[0]["id"], "category": "footwear", "label": "white sneakers", "qty": 1, "why": "x"}]
-    closet = [shorts, *warm, *SHOES]
-    pack = packing.top_up(pack, closet, 1, ["casual"], band=(-2, 6))
-    plan = packing.keep_rules(packing.validate_plan(raw, days(1), pack, travel=False), [], closet, pack)
-    assert plan[0]["picks"]["bottoms"] is None and plan[0]["picks"]["base"] == dress["id"]
-
-
 def test_replacement_shoes_match_the_trip_and_come_as_one_pair():
     sandals = dict(item(60, "footwear", "sandals", typ="sandals"), warmth=1)
     sneakers = dict(item(62, "footwear", "sneakers", typ="sneakers", count=3), warmth=2)
@@ -485,60 +390,6 @@ def test_replacement_shoes_match_the_trip_and_come_as_one_pair():
     out = packing.top_up(pack, [sandals, sneakers, derbies], 5, ["smart"], band=(-2, 6))
     shoes = [p for p in out if p["category"] == "footwear"]
     assert [p["id"] for p in shoes] == ["itm-00000063"] and shoes[0]["qty"] == 1
-
-
-def test_only_trousers_and_shoes_that_named_something_are_refilled():
-    pack = packed("itm-00000001", "itm-00000030")
-    raw = [{"base": "itm-00000099", "bottoms": "itm-00000098", "footwear": "itm-00000030"},
-           {"base": "itm-00000010", "footwear": "itm-00000030"}]
-    plan = packing.validate_plan(raw, days(3), pack, travel=False)
-    assert plan[0]["_refill"] == ["bottoms"], "a missing top is not invented"
-    assert "_refill" not in plan[1], "trousers nobody named are not added"
-
-
-def test_an_unrelated_banned_pair_does_not_veto_the_refill():
-    # Codex's reproduction (pre-push gate, 2026-11-21): the morning also wears a banned
-    # undershirt-and-tee pair. The undershirt comes off; the jeans still go on.
-    under = dict(item(80, "inner", "undershirt", typ="undershirt"), group="underwear")
-    jeans = dict(item(41, "bottoms", "dark jeans", typ="jeans"), warmth=3)
-    ban = {"kind": "avoid_pair", "a": {"type": "undershirt"}, "b": {"type": "t_shirt"}}
-    shorts = dict(item(50, "bottoms", "shorts", typ="shorts"), warmth=1)
-    closet = [under, jeans, shorts, TOPS[0], *SHOES]
-    pack = [{"id": p["id"], "category": p["category"], "label": p["label"], "qty": 1, "why": "x"}
-            for p in (under, shorts, TOPS[0], SHOES[0])]
-    pack = packing.top_up(pack, closet, 3, ["casual"], band=(-2, 6))
-    raw = [{"inner": under["id"], "base": TOPS[0]["id"], "bottoms": shorts["id"], "footwear": SHOES[0]["id"]}]
-    plan = packing.keep_rules(packing.validate_plan(raw, days(1), pack, travel=False), [ban], closet, pack)
-    assert plan[0]["picks"]["bottoms"] == jeans["id"] and plan[0]["picks"]["inner"] is None, plan
-
-
-def test_replacement_trousers_and_shoes_are_chosen_together():
-    # Codex's reproduction (pre-push gate, 2026-11-21): jeans first would rule out the
-    # only shoes; chinos and sneakers keep every rule.
-    jeans = dict(item(41, "bottoms", "dark jeans", typ="jeans"), warmth=3)
-    chinos = dict(item(42, "bottoms", "navy chinos", typ="chinos"), warmth=3)
-    sneakers = dict(item(62, "footwear", "sneakers", typ="sneakers"), warmth=2)
-    shorts = dict(item(50, "bottoms", "shorts", typ="shorts"), warmth=1)
-    sandals = dict(item(60, "footwear", "sandals", typ="sandals"), warmth=1)
-    ban = {"kind": "avoid_pair", "a": {"type": "jeans"}, "b": {"type": "sneakers"}}
-    closet = [jeans, chinos, sneakers, shorts, sandals, TOPS[0]]
-    pack = [{"id": p["id"], "category": p["category"], "label": p["label"], "qty": 1, "why": "x"}
-            for p in (jeans, chinos, sneakers, shorts, sandals, TOPS[0])]
-    pack = packing.top_up(pack, closet, 3, ["casual"], band=(-2, 6))
-    raw = [{"base": TOPS[0]["id"], "bottoms": shorts["id"], "footwear": sandals["id"]}]
-    plan = packing.keep_rules(packing.validate_plan(raw, days(1), pack, travel=False), [ban], closet, pack)
-    assert plan[0]["picks"]["bottoms"] == chinos["id"] and plan[0]["picks"]["footwear"] == sneakers["id"], plan
-
-
-def test_with_no_combination_keeping_every_rule_the_most_slots_are_filled():
-    jeans = dict(item(41, "bottoms", "dark jeans", typ="jeans"), warmth=3)
-    sneakers = dict(item(62, "footwear", "sneakers", typ="sneakers"), warmth=2)
-    ban = {"kind": "avoid_pair", "a": {"type": "jeans"}, "b": {"type": "sneakers"}}
-    day = {"_refill": ["bottoms", "footwear"]}
-    pack = [{"id": jeans["id"], "category": "bottoms"}, {"id": sneakers["id"], "category": "footwear"}]
-    by = {jeans["id"]: jeans, sneakers["id"]: sneakers}
-    got = packing._refill(day, {"base": None}, (pack, {}, None, None), [ban], by, 0)
-    assert sum(v is not None for v in got.values()) == 1, got
 
 
 def test_the_prose_names_what_was_left_at_home():

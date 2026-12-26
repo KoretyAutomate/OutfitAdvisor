@@ -2,7 +2,7 @@
 
 Moved out of llm.py when it crossed the line ceiling. Everything model-facing
 about a TRIP lives here: who is travelling (Trip), the prompt that asks for a
-list and the first mornings, and the parse that clamps every quantity to what
+list (the mornings are tripplan.py's), and the parse that clamps every quantity to what
 is owned. The arithmetic that makes the counts true is packing.py; the route is
 app.py.
 """
@@ -26,7 +26,9 @@ class Trip:
     trip_type: str
     travel: bool = False      # the trip involves a cabin (≥ packing.TRAVEL_KM)
     started: bool = False     # already there: only the journey HOME remains
-    plan_days: int = 3        # how many first mornings the model lays out
+    # What the trip's days are for (tripplan.prompt_line): the list must hold an
+    # outfit for the interview, not only for the weather (user, 2026-12-26).
+    on_trip: str = ""
     # The WHOLE trip's length. The forecast may reach only part of it (Open-Meteo
     # stops at ~15 days), and a list sized by the forecast under-packs a long trip
     # — the pre-push reviewer's finding, 2026-09-07. 0 = same as the forecast.
@@ -75,8 +77,7 @@ def _pack_prompt(
     else:
         basis = "FORECAST for the trip dates."
 
-    gender, styles, trip_type, travel, plan_days = (
-        trip.gender, list(trip.styles), trip.trip_type, trip.travel, trip.plan_days)
+    gender, styles, trip_type, travel = trip.gender, list(trip.styles), trip.trip_type, trip.travel
     # Counts are for the whole trip; the weather lines are for the days we can see.
     n = trip.days or n
     covered = ("" if n == summary["nDays"]
@@ -96,19 +97,12 @@ def _pack_prompt(
         "is worn, not folded — a layer that comes off, comfortable bottoms, easy "
         "shoes — and must still suit the weather on arrival.\n"
     ))
-    k = min(plan_days, len(days))
-    plan_spec = (
-        f'"plan": [one object per day for the FIRST {k} days, in date order: '
-        '{"inner": id or null, "base": id or null, "mid": id or null, "outer": id or null, '
-        '"bottoms": id or null, "footwear": id or null, "belt": id or null, "neck": id or null, '
-        '"head": id or null, "hands": id or null, "umbrella": id or null} — '
-        "ids ONLY from pack, each in the slot of its own category], "
-    ) if k else ""
     return (
         f"Packing list for a {n}-day {trip_type} trip{covered}. Traveller: {gender}.\n"
         f"{basis}\n"
         "DAILY WEATHER:\n" + "\n".join(day_lines) + "\n"
         f"{travel_line}"
+        f"{trip.on_trip}"
         f"{rules.prompt_block(list(trip.rules))}"
         f"Trip range: {summary['loMin']}C-{summary['hiMax']}C, "
         f"{summary['rainDays']} of the {summary['nDays']} forecast days wet.\n"
@@ -134,20 +128,10 @@ def _pack_prompt(
         "lack and should bring/buy, max 8 words}], "
         '"bullets": [4-7 short lines summarising the packing list by category, naming '
         "items BY NAME (ids belong ONLY in pack, never in bullets)], "
-        f"{plan_spec}"
         '"tip": one practical sentence for this trip}\n'
         "At most 2 pack entries per category (the server tops up counts from the "
         "wardrobe). gaps may be empty."
     )
-
-
-def _real_ids(plan: object, alias: dict) -> object:
-    """The model's plan, its short ids put back to the phone's. Anything that is not
-    a known alias is left as it was, for validate_plan to refuse as it always has."""
-    if not isinstance(plan, list):
-        return plan
-    return [{k: alias.get(v, v) if isinstance(v, str) else v for k, v in day.items()}
-            if isinstance(day, dict) else day for day in plan]
 
 
 async def packing_list(days: list[dict], summary: dict, trip: Trip, closet: list[dict]) -> dict | None:
@@ -159,8 +143,8 @@ async def packing_list(days: list[dict], summary: dict, trip: Trip, closet: list
     One retry on invalid/malformed output, mirroring closet_outfit().
     """
     # The model sees SHORT ids, never the phone's. A real id is "itm-" + a UUID:
-    # ~25 tokens of random hex the model must copy for every pack entry and every
-    # slot of every planned morning. A 51-item closet ran out of max_tokens on BOTH
+    # ~25 tokens of random hex the model must copy for every pack entry (and, until
+    # 2026-12-26, every slot of every planned morning). A 51-item closet ran out of max_tokens on BOTH
     # attempts, and the trip came back generic with the whole wardrobe unticked
     # (user, 2026-12-23: "This must be a joke"). "p7" is one or two tokens, and it
     # is mapped back here, so nothing outside this function ever sees an alias.
@@ -178,9 +162,8 @@ async def packing_list(days: list[dict], summary: dict, trip: Trip, closet: list
                     }
                 ],
                 # Open-ended schema (see _pack_prompt) — closet_outfit's 560 is not
-                # enough here. Measured ceiling, keep headroom for a long trip; the
-                # first-days plan adds ~11 ids × 3 days on top (2026-09-07; five
-                # accessory slots since 2026-11-24, hence 1400 -> 1600).
+                # enough here. Measured ceiling, keep headroom for a long trip. The
+                # mornings are no longer the model's (tripplan.py, 2026-12-26).
                 max_tokens=1600,
                 timeout=90,
                 json_only=True,
@@ -246,7 +229,5 @@ async def packing_list(days: list[dict], summary: dict, trip: Trip, closet: list
         tip = str(out.get("tip") or "").strip()
         if tip:
             text += f"\n\nTip: {tip}"
-        # The plan is validated by the caller AFTER the top-up, against the final
-        # pack — but only ids the model named here can appear in it.
-        return {"pack": pack, "gaps": gaps, "text": text, "plan": _real_ids(out.get("plan"), alias)}
+        return {"pack": pack, "gaps": gaps, "text": text}
     return None

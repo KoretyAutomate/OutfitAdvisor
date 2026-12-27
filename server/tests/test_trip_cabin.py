@@ -161,3 +161,28 @@ def test_an_outer_only_cardigan_rotates_without_trousers_and_shoes():
     plan(pack, [need(2, "")] * 3, closet=closet, days=[day(f"2027-04-1{k}", 10, 16) for k in range(3)])
     added = [p["id"] for p in pack if p["id"] not in before]
     assert chinos2["id"] not in added and sneak2["id"] not in added, added
+
+
+def test_a_hot_arrival_keeps_the_outer_cardigan_for_the_cabin():
+    """24-30C on arrival, a warm cardigan that can only be the outer layer: worn on
+    board over a T-shirt, not swapped for a sweater from home (Codex review)."""
+    cardi = g(198, "outer", "charcoal wool cardigan", "cardigan", 4, group="tops", roles=["outer"])
+    heavy = g(170, "mid", "chunky wool sweater", "sweater", 4)
+    closet = [TEE, cardi, heavy, CHINOS, SNEAK]
+    pack = pack_of(TEE, cardi, CHINOS, SNEAK)
+    d = plan(pack, [need(2, "", ("travel",), True)], closet=closet, days=[day("2027-07-01", 24, 30)])[0]["picks"]
+    assert d["outer"] == cardi["id"] and d["mid"] is None, d
+
+
+def test_the_cabin_outfit_keeps_dry_shoes_on_a_wet_day():
+    """Four polos preferred, rain at 6-7C: the shirt and sweater the cabin search finds
+    go with the waterproof boots, not mesh trainers (Codex review)."""
+    polos = [g(180 + k, "base", f"navy pique polo {k}", "polo", 2) for k in range(4)]
+    mesh = g(30, "footwear", "grey mesh running trainers", "sneakers", 2, material="mesh")
+    boots = g(31, "footwear", "brown leather boots", "boots", 5, waterproof=True)
+    closet = [*polos, OXFORD, KNIT, COAT, CHINOS, mesh, boots]
+    w = tripplan._weather(day("2027-01-11", 6, 7, rain=90, code=63), True)
+    offered = tripplan._best(w, closet, need(2, "", ("travel",), True), ([], "man", {}, float("inf")),
+                             frozenset(p["id"] for p in polos), cabin=True)
+    warm = [o for o in offered if o.picks.get("base") == OXFORD["id"] and o.picks.get("mid") == KNIT["id"]]
+    assert warm and all(o.picks.get("footwear") == boots["id"] for o in warm), [o.picks for o in warm]

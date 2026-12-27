@@ -361,9 +361,9 @@ def test_below_the_level_counts_depth_even_where_the_whole_slot_was_let_in():
     canvas = g(111, "footwear", "grey canvas sneakers", "sneakers", 2, level=2)
     closet = [OXFORD, BLAZER, WOOL, sand, canvas]
     n = need(5, "", ("a formal event",))
-    at = {i["id"] for i in tripplan._at_level(closet, n)}
+    at = tripplan._allowed(tripplan._at_level(closet, n))
     by_id = {i["id"]: i for i in closet}
-    assert sand["id"] in at and canvas["id"] in at, "the whole slot is let in"
+    assert ("footwear", sand["id"]) in at and ("footwear", canvas["id"]) in at, "the whole slot is let in"
     outfit = {"base": OXFORD["id"], "mid": BLAZER["id"], "bottoms": WOOL["id"]}
     worse = tripplan._below({**outfit, "footwear": sand["id"]}, n, at, by_id)
     better = tripplan._below({**outfit, "footwear": canvas["id"]}, n, at, by_id)
@@ -556,3 +556,24 @@ def test_a_formal_dress_is_no_relaxed_travel_top():
     closet = [OXFORD, gown, CHINOS, SNEAK]
     kept = {i["id"] for i in tripplan._at_level(closet, need(2, "", ("travel",), True))}
     assert OXFORD["id"] in kept, kept
+
+
+def test_a_polo_kept_as_a_mid_is_still_no_interview_base():
+    """A polo that may also be a mid or an outer layer: out of the base, and the second
+    interview morning's rotation does not put it back there (Codex review, 2026-12-27)."""
+    polo = g(141, "base", "navy knit polo", "polo", 2, roles=["base", "mid", "outer"])
+    closet = [OXFORD, polo, WOOL, DERBY]
+    p = plan(pack_of(*closet), [need(4, "office", ("an interview",))] * 2, closet=closet)
+    assert [d["picks"]["base"] for d in p] == [OXFORD["id"]] * 2, p
+
+
+def test_rain_at_an_interview_leaves_the_shoes_to_the_weather():
+    """18-24C and raining: warm dry boots are no reason to drop the dry sneakers, and
+    the light suede chukkas let the rain in (Codex review, 2026-12-27)."""
+    sneak = g(135, "footwear", "white leather sneakers", "sneakers", 2)
+    suede = g(136, "footwear", "light suede chukka boots", "boots", 2)
+    warm = g(142, "footwear", "brown leather winter boots", "boots", 5)
+    closet = [OXFORD, BLAZER, WOOL, sneak, suede, warm]
+    wet = [day("2027-05-01", 18, 24, rain=90, code=63)]
+    p = plan(pack_of(*closet), [need(4, "office", ("an interview",))], closet=closet, days=wet)[0]["picks"]
+    assert p["footwear"] != suede["id"], p

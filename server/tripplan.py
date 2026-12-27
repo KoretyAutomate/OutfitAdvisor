@@ -224,7 +224,7 @@ def _cabin_layers(outfits, days: tuple, target: int, until: float = math.inf) ->
 
 
 def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
-    """How an outfit falls short, worst first. `ctx`: (_at_level's ids, the garments
+    """How an outfit falls short, worst first. `ctx`: (_at_level's (slot, id)s, the garments
     by id, a wet morning with a dry pair owned, the day as check.Day sees it over the
     whole wardrobe, yesterday's garments, the cabin on a travel day). What the morning
     goes out without (_bare); a hard issue (cold included: funnel._evaluate's tier
@@ -277,13 +277,15 @@ def _below(p: dict, need: Need, at_level: set, by_id: dict) -> tuple[int, int]:
     then how FAR under, in levels: when the level-5 shoes cannot go, the derbies one
     level short beat the sneakers two short (Codex review, 2026-12-26)."""
     visible = [(s, i, by_id.get(i) or {}) for s, i in p.items() if i and s in funnel.VISIBLE]
-    jacket = any((by_id.get(i) or {}).get("type") in TAILORED for i in at_level)
+    jacket = any((by_id.get(i) or {}).get("type") in TAILORED for _, i in at_level)
     worn = any((by_id.get(p.get(s)) or {}).get("type") in TAILORED for s in ("mid", "outer"))
     # Depth over EVERY garment shown, against the event's own floor: where nothing owned
     # reaches even a step below, _at_level lets the whole slot in, and sandals and
     # sneakers must still differ (Codex review, 2026-12-26).
     depth = sum(max(0, funnel.band(s, need.level, "office", 0)[0] - garment.level(g)) for s, _, g in visible if g)
-    return sum(i not in at_level for _, i, _ in visible) + (need.level >= 4 and jacket and not worn), depth
+    # By slot and id: a polo kept as a mid but out of the base is below it as a base
+    # (Codex review, 2026-12-27).
+    return sum((s, i) not in at_level for s, i, _ in visible) + (need.level >= 4 and jacket and not worn), depth
 
 
 def _bare(p: dict, by_id: dict) -> int:
@@ -335,14 +337,19 @@ def _at_level(items: list[dict], need: Need, wet: bool = False) -> list[dict]:
         if ok:
             out.append(i if ok == roles(i) else {**i, "roles": ok, "category": i["category"] if i["category"] in ok
                                                  else ok[0]})
-    # On a wet day only shoes that keep the rain out are smarter than dry sneakers
+    # On a wet day the shoes are the weather's to choose: dry sneakers stay a choice
     # (Codex review, 2026-12-27: suede chukkas into the rain).
-    return _make_way(out, CASUAL_KINDS, lambda i: not (wet and garment.wets_through(i)), up=True) if need.level >= 4 \
-        else out
+    kinds = {k: v for k, v in CASUAL_KINDS.items() if not (wet and k == "footwear")}
+    return _make_way(out, kinds, lambda i: True, up=True) if need.level >= 4 else out
 
 
 def _roles(i: dict) -> list[str]:
     return list(i.get("roles") or [i["category"]])
+
+
+def _allowed(items: list[dict]) -> set[tuple[str, str]]:
+    """Each (slot, id) these garments may be worn as."""
+    return {(r, i["id"]) for i in items for r in _roles(i)}
 
 
 def _make_way(items: list[dict], kinds: dict, fit, up: bool = False) -> list[dict]:
@@ -380,7 +387,7 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     yesterday = frozenset(i for i, n in ctx[2].items() if n == 1)
     cabin = None if not need.travel else check.Day.of(_cabin_weather(w), pk._index(wearable),
                                                       pk.Prefs(rules=tuple(user_rules), look=look))
-    judge = ({i["id"] for i in top}, {i["id"]: i for i in wearable}, dry_owned, full, yesterday, cabin)
+    judge = (_allowed(top), {i["id"]: i for i in wearable}, dry_owned, full, yesterday, cabin)
     # The suitcase; then it plus the shirts and sweaters at home, where a repeat is
     # mended without bringing trousers and shoes along; then the whole closet.
     for pool in _distinct([top, wearable]):

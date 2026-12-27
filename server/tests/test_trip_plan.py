@@ -548,3 +548,11 @@ def test_a_travel_day_wears_the_button_up_when_the_tee_is_too_cold():
     closet = [OXFORD, TEE, CHINOS, SNEAK]
     p = plan(pack_of(*closet), [need(2, "", ("travel",), True)], closet=closet, days=[day("2027-06-01", 18, 24)])
     assert p and p[0]["picks"]["base"] == OXFORD["id"], p
+
+
+def test_a_formal_dress_is_no_relaxed_travel_top():
+    """Only a tee or polo no dressier than the shirt takes its place (Codex review)."""
+    gown = g(140, "base", "black silk evening dress", "dress", 2, level=5)
+    closet = [OXFORD, gown, CHINOS, SNEAK]
+    kept = {i["id"] for i in tripplan._at_level(closet, need(2, "", ("travel",), True))}
+    assert OXFORD["id"] in kept, kept

@@ -346,18 +346,20 @@ def _roles(i: dict) -> list[str]:
 
 
 def _make_way(items: list[dict], kinds: dict, fit, up: bool = False) -> list[dict]:
-    """`kinds` out of their slot where another garment of the day (`fit`) can play it,
-    at least as high a level when the slot is being dressed up: sandals are no reason
-    to leave the sneakers home."""
+    """`kinds` out of their slot where another garment of the day (`fit`) can play it:
+    sandals are no reason to leave the sneakers home."""
     out = items
     for role, gone in kinds.items():
         others = [garment.level(i) for i in out if role in _roles(i) and i.get("type") not in gone and fit(i)]
         if not others:
             continue
-        top = max(others) if up else 99
+        # Dressed up, for one at least as smart; dressed down, for one no dressier: a
+        # formal dress is no relaxed travel top (Codex review, 2026-12-27).
+        bar = max(others) if up else min(others)
         kept = []
         for i in out:
-            ok = [r for r in _roles(i) if r != role or i.get("type") not in gone or garment.level(i) > top]
+            lvl = garment.level(i)
+            ok = [r for r in _roles(i) if r != role or i.get("type") not in gone or (lvl > bar if up else lvl < bar)]
             if ok:
                 kept.append(i if ok == _roles(i) else {**i, "roles": ok, "category": i["category"]
                                                        if i["category"] in ok else ok[0]})

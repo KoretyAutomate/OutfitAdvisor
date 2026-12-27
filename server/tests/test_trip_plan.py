@@ -424,6 +424,32 @@ def test_a_travel_morning_stays_warm_in_the_cabin_with_the_coat_off():
     assert {p["id"] for p in pack} == before, [p["label"] for p in pack if p["id"] not in before]
 
 
+def test_a_rainy_flight_still_gets_the_dry_boots():
+    """Rain at 0-4C on a travel day: waterproof boots too warm for the cabin are no
+    reason to keep the mesh trainers (Codex review, 2026-12-27)."""
+    mesh = g(30, "footwear", "grey mesh running trainers", "sneakers", 2, material="mesh")
+    boots = g(31, "footwear", "brown leather boots", "boots", 5, waterproof=True)
+    closet = [TEE, KNIT, COAT, CHINOS, mesh, boots]
+    wet = [day("2027-01-11", 0, 4, rain=90, code=63)]
+    d = plan(pack_of(TEE, KNIT, COAT, CHINOS, mesh), [need(2, "", ("travel",), True)], closet=closet,
+             days=wet)[0]["picks"]
+    assert d["footwear"] == boots["id"], d
+
+
+def test_a_sweater_filed_as_outer_still_rotates_alone():
+    """A spare cardigan filed under outer but worn as a mid: it is found in the
+    tops-only search, so no trousers or shoes come with it (Codex review)."""
+    cardi = g(123, "outer", "grey wool cardigan", "cardigan", 3, group="tops", roles=["mid", "outer"])
+    chinos2 = g(121, "bottoms", "khaki chinos", "chinos", 3)
+    sneak2 = g(122, "footwear", "navy leather sneakers", "sneakers", 2)
+    closet = [OXFORD, BLUE, TEE, KNIT, cardi, COAT, CHINOS, SNEAK, chinos2, sneak2]
+    pack = pack_of(OXFORD, BLUE, TEE, KNIT, COAT, CHINOS, SNEAK)
+    before = {p["id"] for p in pack}
+    plan(pack, [need(2, "")] * 3, closet=closet)
+    added = [p["id"] for p in pack if p["id"] not in before]
+    assert chinos2["id"] not in added and sneak2["id"] not in added, added
+
+
 def test_an_interview_after_landing_is_dressed_for_before_the_cabin():
     """An interview on a travel day: the blazer and wool trousers, not a sweater and
     chinos for the flight (Codex review, 2026-12-27)."""

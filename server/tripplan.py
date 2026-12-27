@@ -154,7 +154,9 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     # Only a coat comes off: a cardigan worn as the outer layer stays on (Codex review).
     coat = check.is_coat(by_id.get(o.picks.get("outer")) or {})
     seat = {**o.picks, "outer": None} if coat else o.picks
-    cold_seat = cabin is not None and bool(check.hard(check.issues(seat, cabin)))
+    # Cold only (funnel.COLD): boots too warm for the cabin are no reason to wear mesh
+    # trainers into the rain (Codex review, 2026-12-27).
+    cold_seat = cabin is not None and any(i.hard and i.kind in funnel.COLD for i in check.issues(seat, cabin))
     wet = dry_owned and garment.wets_through(by_id.get(o.picks.get("footwear")) or {})
     # Last: yesterday's shirt or sweater again. Not a fault of the morning — but where
     # home has another as good, a second sweater is worth the suitcase room (user,
@@ -248,7 +250,8 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     for pool in _distinct([top, wearable] if _event(need) else [top]):
         pool = _searchable(pool, need)
         suitcase = [i for i in pool if i["id"] in packed]
-        tops = [i for i in pool if i["id"] in packed or i["category"] in REPEATS]
+        # By what it can be worn as: a cardigan filed as outer is still a mid (Codex review).
+        tops = [i for i in pool if i["id"] in packed or set(i.get("roles") or [i["category"]]) & set(REPEATS)]
         for reach, prefer in ((suitcase, frozenset()), (tops, packed), (pool, packed)):
             for o in _best(w, reach, need, ctx, prefer):
                 if best is None or _short(o, need, judge) < _short(best, need, judge):

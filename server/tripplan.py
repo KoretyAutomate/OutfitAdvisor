@@ -60,6 +60,7 @@ REPEATS = ("base", "mid", "bottoms")
 # the same slot has another (user, 2026-12-27: an interview in a polo and sneakers, the
 # button-up and the boots packed).
 CASUAL_KINDS = {"base": frozenset({"polo", "t_shirt", "tank"}), "footwear": frozenset({"sneakers"})}
+COMFORT = (0, 1, 4, 5)   # _short's bare, hard, cold on board, wet feet
 # A day of travel alone is relaxed (user, 2026-12-27: "Transit day doesn't need to be
 # formal"): the button-up makes way for a tee or a polo where one is owned.
 DRESSY_KINDS = {"base": frozenset({"shirt", "blouse"})}
@@ -381,9 +382,10 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     # The suitcase; then it plus the shirts and sweaters at home, where a repeat is
     # mended without bringing trousers and shoes along; then the whole closet.
     for pool in _distinct([top, wearable]):
-        # Off an event day the wider pool is only a fallback: a relaxed travel day whose
-        # tee their rules rule out still wears the button-up (Codex review, 2026-12-27).
-        if best is not None and not _event(need):
+        # Off an event day the wider pool is only a fallback, for a relaxed travel day
+        # whose tee their rules rule out or that leaves them cold: relaxed is never worth
+        # a comfort fault (Codex review, 2026-12-27).
+        if best is not None and not _event(need) and not any(_short(best, need, judge)[k] for k in COMFORT):
             break
         pool = _searchable(pool, need)
         suitcase = [i for i in pool if i["id"] in packed]

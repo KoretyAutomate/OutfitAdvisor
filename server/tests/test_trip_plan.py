@@ -541,3 +541,10 @@ def test_a_travel_day_falls_back_to_the_button_up_when_the_tee_cannot_go():
     p = plan(pack_of(*closet), [need(2, "", ("travel",), True)], closet=closet,
              days=[day("2027-06-01", 18, 24)], rules=[rules.clean_rules([ban])[0]])
     assert p and p[0]["picks"]["base"] == OXFORD["id"], p
+
+
+def test_a_travel_day_wears_the_button_up_when_the_tee_is_too_cold():
+    """18-24C: the tee alone is cold, the button-up is not (Codex review, 2026-12-27)."""
+    closet = [OXFORD, TEE, CHINOS, SNEAK]
+    p = plan(pack_of(*closet), [need(2, "", ("travel",), True)], closet=closet, days=[day("2027-06-01", 18, 24)])
+    assert p and p[0]["picks"]["base"] == OXFORD["id"], p

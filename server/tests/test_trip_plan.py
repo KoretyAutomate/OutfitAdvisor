@@ -416,6 +416,22 @@ def test_a_travel_morning_stays_warm_in_the_cabin_with_the_coat_off():
     pack = pack_of(TEE, CHINOS, SNEAK, jacket)
     plan(pack, [need(2, "", ("travel",), True)], closet=closet, days=[day("2027-03-01", 18, 24)])
     assert any(p["id"] == KNIT["id"] and p["why"] == "for travel" for p in pack), pack
+    # A cardigan worn as the outer layer stays on in the cabin: no sweater fetched.
+    cardi = g(131, "outer", "grey wool cardigan", "cardigan", 3, group="tops", roles=["mid", "outer"])
+    pack = pack_of(TEE, CHINOS, SNEAK, cardi)
+    before = {p["id"] for p in pack}
+    plan(pack, [need(2, "", ("travel",), True)], closet=[*closet, cardi], days=[day("2027-03-01", 18, 24)])
+    assert {p["id"] for p in pack} == before, [p["label"] for p in pack if p["id"] not in before]
+
+
+def test_an_interview_after_landing_is_dressed_for_before_the_cabin():
+    """An interview on a travel day: the blazer and wool trousers, not a sweater and
+    chinos for the flight (Codex review, 2026-12-27)."""
+    light = g(132, "mid", "charcoal wool blazer", "blazer", 2, group="outerwear")
+    closet = [OXFORD, BLUE, TEE, KNIT, light, COAT, CHINOS, WOOL, SNEAK, DERBY]
+    d = plan(pack_of(*closet), [need(4, "office", ("an interview",), True)], closet=closet,
+             days=[day("2027-03-01", 18, 24)])[0]["picks"]
+    assert d["mid"] == light["id"] and d["bottoms"] == WOOL["id"], {s: i for s, i in d.items() if i}
 
 
 def test_socks_are_never_the_shoes():

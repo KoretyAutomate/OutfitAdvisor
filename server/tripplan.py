@@ -134,12 +134,14 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     by id, a wet morning with a dry pair owned, the day as check.Day sees it over the
     whole wardrobe, yesterday's garments, the cabin on a travel day). What the morning
     goes out without (_bare); a hard issue (cold included: funnel._evaluate's tier
-    2-3, rank[1], or check.issues over the whole wardrobe); cold in the cabin with the
-    coat off; then, on a day with an event, how far it falls below the event's level
-    (_below: how many, then by how much); then wet feet, judged against the WHOLE wardrobe — a search of the
-    suitcase alone cannot see the boots at home and calls its mesh pair fine (Codex
-    review, 2026-12-26); then the rest of the weather tier (out of season, no knit under
-    the coat: rank[0], [3]) and the layers short of the day ([6])."""
+    2-3, rank[1], or check.issues over the whole wardrobe); then, on a day with an
+    event, how far it falls below the event's level (_below: how many, then by how
+    much) — an interview after landing is dressed for, warmth on board after it (Codex
+    review, 2026-12-27); cold in the cabin with the coat off; then wet feet, judged
+    against the WHOLE wardrobe — a search of the suitcase alone cannot see the boots
+    at home and calls its mesh pair fine (Codex review, 2026-12-26); then the rest of
+    the weather tier (out of season, no knit under the coat: rank[0], [3]), the layers
+    short of the day ([6]), and yesterday's shirt or sweater again."""
     at_level, by_id, dry_owned, full, yesterday, cabin = ctx
     # The daily check against EVERYTHING they own: what a search of the suitcase calls an
     # unavoidable gap — no knit, summer legs, no snow boots — is a hard issue when home
@@ -149,13 +151,16 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     below, depth = _below(o.picks, need, at_level, by_id) if _event(need) else (0, 0)
     # A travel morning is also worn in the cabin with the coat off: what is left must
     # keep them warm there.
-    cold_seat = cabin is not None and bool(check.hard(check.issues({**o.picks, "outer": None}, cabin)))
+    # Only a coat comes off: a cardigan worn as the outer layer stays on (Codex review).
+    coat = check.is_coat(by_id.get(o.picks.get("outer")) or {})
+    seat = {**o.picks, "outer": None} if coat else o.picks
+    cold_seat = cabin is not None and bool(check.hard(check.issues(seat, cabin)))
     wet = dry_owned and garment.wets_through(by_id.get(o.picks.get("footwear")) or {})
     # Last: yesterday's shirt or sweater again. Not a fault of the morning — but where
     # home has another as good, a second sweater is worth the suitcase room (user,
     # 2026-12-27: "Why is the sweater the same for all of the days?").
     repeat = sum(o.picks.get(s) in yesterday for s in REPEATS)
-    return _bare(o.picks, by_id), hard, cold_seat, below, depth, wet, o.rank[0], o.rank[3], o.rank[6], repeat
+    return _bare(o.picks, by_id), hard, below, depth, cold_seat, wet, o.rank[0], o.rank[3], o.rank[6], repeat
 
 
 def _below(p: dict, need: Need, at_level: set, by_id: dict) -> tuple[int, int]:

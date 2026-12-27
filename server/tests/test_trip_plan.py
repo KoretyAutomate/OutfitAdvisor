@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 import app as srv
 import llm
+import rules
 import tripplan
 from schemas import ClosetItem
 
@@ -530,3 +531,13 @@ def test_a_travel_day_wears_a_tee_not_the_button_up():
     assert TEE["id"] in bases and OXFORD["id"] not in bases and BLUE["id"] not in bases, bases
     shirts = [OXFORD, KNIT, COAT, CHINOS, SNEAK]
     assert plan(pack_of(*shirts), trip[:1], closet=shirts)[0]["picks"]["base"] == OXFORD["id"]
+
+
+def test_a_travel_day_falls_back_to_the_button_up_when_the_tee_cannot_go():
+    """Their rule keeps the tee from the sneakers: the relaxed pool has no outfit, and
+    the button-up is worn rather than no morning (Codex review, 2026-12-27)."""
+    closet = [OXFORD, TEE, CHINOS, SNEAK]
+    ban = {"kind": "avoid_pair", "a": {"type": "t_shirt"}, "b": {"type": "sneakers"}}
+    p = plan(pack_of(*closet), [need(2, "", ("travel",), True)], closet=closet,
+             days=[day("2027-06-01", 18, 24)], rules=[rules.clean_rules([ban])[0]])
+    assert p and p[0]["picks"]["base"] == OXFORD["id"], p

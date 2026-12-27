@@ -380,7 +380,11 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     judge = ({i["id"] for i in top}, {i["id"]: i for i in wearable}, dry_owned, full, yesterday, cabin)
     # The suitcase; then it plus the shirts and sweaters at home, where a repeat is
     # mended without bringing trousers and shoes along; then the whole closet.
-    for pool in _distinct([top, wearable] if _event(need) else [top]):
+    for pool in _distinct([top, wearable]):
+        # Off an event day the wider pool is only a fallback: a relaxed travel day whose
+        # tee their rules rule out still wears the button-up (Codex review, 2026-12-27).
+        if best is not None and not _event(need):
+            break
         pool = _searchable(pool, need)
         suitcase = [i for i in pool if i["id"] in packed]
         # By what it can be worn as: a cardigan filed as outer is still a mid (Codex review).

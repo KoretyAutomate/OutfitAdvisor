@@ -265,8 +265,8 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
 
 
 def _with_cabin_layer(outfits: list, reach: list[dict], judge: tuple, target: int) -> list:
-    """On a travel day, each outfit and, where it has no mid layer, the same outfit with
-    each sweater it may reach added under the coat. The search ranks for the
+    """On a travel day, each outfit and the same outfit with each sweater it may reach
+    as its mid layer, added under the coat or in place of the one it has. The search ranks for the
     destination and calls the knit unneeded at 6-12C under a coat; on board the coat
     comes off (Codex review, 2026-12-27). Kept only where the whole day still finds no
     hard issue; the rank carried over is the outfit's own, a step at most off."""
@@ -276,8 +276,8 @@ def _with_cabin_layer(outfits: list, reach: list[dict], judge: tuple, target: in
     knits = [i for i in reach if "mid" in (i.get("roles") or [i["category"]]) and not check.is_coat(i)]
     out = list(outfits)
     for o in outfits:
-        if o.picks.get("mid"):
-            continue
+        # A mid already worn may be the thin one: a warmer one in its place is offered
+        # too (Codex review, 2026-12-27: four light cardigans filled the shortlist).
         for k in knits:
             if k["id"] in o.picks.values():
                 continue

@@ -435,6 +435,13 @@ def test_a_cool_flight_gets_the_sweater_under_the_coat():
     d = plan(pack_of(polo, KNIT, COAT, CHINOS, SNEAK), [need(2, "", ("travel",), True)],
              closet=[polo, TEE, KNIT, COAT, CHINOS, SNEAK], days=[day("2027-01-11", 6, 12)])[0]["picks"]
     assert not (d["base"] == polo["id"] and d["mid"] == KNIT["id"]), d
+    # Four thin cardigans fill the search's shortlist; the packed sweater still wins
+    # for the cabin (Codex review).
+    thin = [g(150 + k, "mid", f"light cotton cardigan {k}", "cardigan", 2, roles=["mid"], level=2) for k in range(4)]
+    closet = [TEE, *thin, KNIT, CHINOS, SNEAK]
+    d = plan(pack_of(*closet), [need(2, "", ("travel",), True)], closet=closet,
+             days=[day("2027-05-01", 18, 24)])[0]["picks"]
+    assert d["mid"] == KNIT["id"], d
 
 
 def test_a_cardigan_worn_as_the_outer_layer_rotates_too():

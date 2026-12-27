@@ -34,6 +34,7 @@ from llm import log
 from vocab import CATEGORIES, NON_SLOT_TYPES
 
 PLAN_DAYS = 3        # the first mornings laid out
+MAX_COATS = 4        # the coats tried for a short trip's one
 SEARCH_S = 8.0       # one search's budget at most
 # Every search of a request stops by this long after the request began: the phone gives
 # up at 120 s, and the weather and the packing model come first (Codex review, 2026-12-26).
@@ -389,7 +390,7 @@ def dress_mornings(days: list[dict], needs: list[Need], items: list[dict], pack:
         k = max(range(min(len(days), len(needs))), key=lambda n: (needs[n].level, -days[n]["lo"]))
         first = _dress(_weather(days[k], needs[k].travel), wearable, {p["id"] for p in pack}, needs[k],
                        (user_rules, gender, {}, until))
-        coat = _coat_of(first, by_id)
+        coat = _trip_coat(days, needs, wearable, {p["id"] for p in pack}, (who, until, _coat_of(first, by_id)))
     ago: dict[str, int] = {}
     out = []
     for n, (d, need) in enumerate(zip(days, needs, strict=False)):
@@ -436,6 +437,33 @@ def mornings(days: list[dict], needs: list[Need], items: list[dict], pack: list[
         text = (f"• One coat for this trip: {next(iter(kept.values()))['label']}. "
                 f"Left at home: {', '.join(left)}.\n{text}")
     return plan, text
+
+
+def _trip_coat(days: list[dict], needs: list[Need], wearable: list[dict], packed: set, ctx: tuple) -> str | None:
+    """The one coat for the trip: each coat owned (MAX_COATS at most, the favourite
+    first) worn on every planned morning, and the one leaving the fewest hard issues —
+    judged over the whole wardrobe — wins; a tie goes to the favourite, the coat the
+    most demanding morning chose. A snowy second day needs the waterproof coat the dry
+    first would not have picked (Codex review, 2026-12-27)."""
+    who, until, favourite = ctx
+    user_rules, gender = who[0], who[1]
+    owned = [i["id"] for i in wearable if check.is_coat(i)]
+    if len(owned) < 2:
+        return favourite
+    cands = ([favourite] if favourite else []) + [c for c in owned if c != favourite]
+
+    def cost(c: str) -> int:
+        n = 0
+        for d, need in zip(days, needs, strict=False):
+            w = _weather(d, need.travel)
+            o = _dress(w, _one_coat(wearable, c), packed, need, (user_rules, gender, {}, until))
+            if o is None:
+                return 99
+            full = check.Day.of(w, pk._index(wearable), pk.Prefs(rules=tuple(user_rules),
+                                                                 look=_look(need, gender, time.monotonic())))
+            n += len(check.hard(check.issues(o.picks, full))) + (o.picks.get("outer") != c)
+        return n
+    return min(cands[:MAX_COATS], key=cost)
 
 
 def _coat_of(o: "funnel.Outfit | None", by_id: dict) -> str | None:

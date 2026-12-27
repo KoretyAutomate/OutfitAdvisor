@@ -103,3 +103,18 @@ def test_the_packed_coat_stays_when_the_chosen_one_never_reaches_the_suitcase(mo
     pack = pack_of(OXFORD, BLUE, KNIT, BLAZER, PUFFER, WOOL, DERBY)
     tripplan.dress_mornings(DAYS, NEEDS, CLOSET, pack, ([], "man", 3))
     assert PUFFER["id"] in {p["id"] for p in pack}
+
+
+def test_the_one_coat_suits_every_planned_morning():
+    """A dry first day and a snowy second: the waterproof coat covers both; the plain
+    one the dry day would pick does not (Codex review, 2026-12-27)."""
+    from test_trip_plan import day
+    parka = g(212, "outer", "navy waterproof wool coat", "coat", 5, waterproof=True)
+    closet = [OXFORD, BLUE, KNIT, COAT, parka, WOOL, CHINOS, DERBY,
+              g(213, "footwear", "black waterproof boots", "boots", 4, waterproof=True)]
+    days = [day("2027-01-11", -2, 4),
+            {**day("2027-01-12", 0, 4, rain=80, code=73), "isSnow": True, "desc": "Snow"}]
+    pack = pack_of(*closet)
+    out = tripplan.dress_mornings(days, [need(3, "office"), need(3, "office")], closet, pack, ([], "man", 2))
+    assert {d["picks"]["outer"] for d in out} == {parka["id"]}, [d["picks"]["outer"] for d in out]
+    assert COAT["id"] not in {p["id"] for p in pack}

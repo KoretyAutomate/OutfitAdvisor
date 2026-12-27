@@ -206,7 +206,8 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     # summer legs as fine when the garments it was given have nothing warmer).
     # On a travel day the sweater is the cabin's, off after landing: its heat at the
     # destination is no fault.
-    off = CABIN_OFF if cabin is not None else frozenset()
+    # Only where a top stays on under it once it comes off (Codex review).
+    off = CABIN_OFF if cabin is not None and o.picks.get("base") else frozenset()
     hard = o.rank[0] >= 2 or o.rank[1] > 0 or bool(check.hard(check.issues(o.picks, full)) - off)
     below, depth = _below(o.picks, need, at_level, by_id) if _event(need) else (0, 0)
     # A travel morning is also worn in the cabin with the coat off: what is left must
@@ -312,7 +313,8 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
         pool = _searchable(pool, need)
         suitcase = [i for i in pool if i["id"] in packed]
         # By what it can be worn as: a cardigan filed as outer is still a mid (Codex review).
-        tops = [i for i in pool if i["id"] in packed or set(i.get("roles") or [i["category"]]) & set(REPEATS)]
+        tops = [i for i in pool if i["id"] in packed or set(i.get("roles") or [i["category"]]) & set(REPEATS)
+                or ("outer" in (i.get("roles") or [i["category"]]) and not check.is_coat(i))]
         for reach, prefer in ((suitcase, frozenset()), (tops, packed), (pool, packed)):
             for o in _best(w, reach, need, ctx, prefer, cabin=judge[5] is not None):
                 if best is None or _short(o, need, judge) < _short(best, need, judge):

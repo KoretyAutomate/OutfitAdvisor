@@ -30,6 +30,10 @@ def test_a_long_trip_may_take_more_than_one():
     pack = pack_of(*CLOSET)
     tripplan.dress_mornings(DAYS, NEEDS, CLOSET, pack, ([], "man", 14))
     assert {COAT["id"], PUFFER["id"]} <= {p["id"] for p in pack}, "nothing taken off a long trip's list"
+    # Four days, three planned: the fourth may be the cold one (Codex review).
+    pack = pack_of(*CLOSET)
+    tripplan.dress_mornings(DAYS, NEEDS, CLOSET, pack, ([], "man", 4))
+    assert {COAT["id"], PUFFER["id"]} <= {p["id"] for p in pack}
     # An older caller without the length: unchanged.
     pack = pack_of(*CLOSET)
     tripplan.dress_mornings(DAYS, NEEDS, CLOSET, pack, ([], "man"))
@@ -63,3 +67,39 @@ def test_the_packing_request_carries_the_trip_length_to_the_one_coat_rule(monkey
     worn = {x["picks"]["outer"] for x in d["plan"] if x["picks"]["outer"] and check.is_coat(by_id[x["picks"]["outer"]])}
     packed = {p["id"] for p in d["pack"] if check.is_coat(by_id.get(p["id"]) or {})}
     assert len(worn) == 1 and packed == worn, (worn, packed)
+    # The text written before says so, rather than still listing the coat left home.
+    assert d["packing_text"].startswith("• One coat for this trip:"), d["packing_text"]
+
+
+def test_out_of_time_the_coat_choosing_morning_is_kept(monkeypatch):
+    """Only the first search finishes: the interview morning it dressed is still
+    planned, its unpacked coat is packed, and only then is the puffer taken out
+    (Codex review, 2026-12-27)."""
+    real, calls = tripplan._dress, []
+
+    def once(*a, **k):
+        calls.append(1)
+        return real(*a, **k) if len(calls) == 1 else None
+    monkeypatch.setattr(tripplan, "_dress", once)
+    pack = pack_of(OXFORD, BLUE, KNIT, BLAZER, PUFFER, WOOL, DERBY)
+    out = tripplan.dress_mornings(DAYS, NEEDS, CLOSET, pack, ([], "man", 3))
+    assert [d["for"] for d in out] == [["an interview"]], out
+    by_id = {i["id"]: i for i in CLOSET}
+    assert [p["id"] for p in pack if check.is_coat(by_id[p["id"]])] == [out[0]["picks"]["outer"]], pack
+
+
+def test_the_packed_coat_stays_when_the_chosen_one_never_reaches_the_suitcase(monkeypatch):
+    """The coat-choosing search picks a coat from home, but the planned mornings end
+    up wearing none: the packed coat is not taken out, or the trip has no coat."""
+    real, calls = tripplan._dress, []
+
+    def coatless(*a, **k):
+        calls.append(1)
+        o = real(*a, **k)
+        if len(calls) > 1 and o is not None:
+            o.picks["outer"] = None
+        return o
+    monkeypatch.setattr(tripplan, "_dress", coatless)
+    pack = pack_of(OXFORD, BLUE, KNIT, BLAZER, PUFFER, WOOL, DERBY)
+    tripplan.dress_mornings(DAYS, NEEDS, CLOSET, pack, ([], "man", 3))
+    assert PUFFER["id"] in {p["id"] for p in pack}

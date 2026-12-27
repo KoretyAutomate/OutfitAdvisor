@@ -34,7 +34,6 @@ from llm import log
 from vocab import CATEGORIES, NON_SLOT_TYPES
 
 PLAN_DAYS = 3        # the first mornings laid out
-ONE_COAT_DAYS = 7    # a trip this short takes one coat (user, 2026-12-27)
 SEARCH_S = 8.0       # one search's budget at most
 # Every search of a request stops by this long after the request began: the phone gives
 # up at 120 s, and the weather and the packing model come first (Codex review, 2026-12-26).
@@ -376,15 +375,16 @@ def dress_mornings(days: list[dict], needs: list[Need], items: list[dict], pack:
     (PLAN_BY_S after the request began). A morning nothing can dress in time is left
     out rather than invented.
 
-    A trip of ONE_COAT_DAYS or fewer takes one coat (user, 2026-12-27: "Multiple Outer
+    A trip whose every day is planned takes one coat (user, 2026-12-27: "Multiple Outer
     doesn't make sense ... limit to one outer for this kind of short trip"): chosen by
     the most demanding morning — the highest dress level, then the coldest — worn on
-    every planned morning, and any other coat leaves the list."""
+    every planned morning, and any other coat leaves the list. A longer trip keeps its
+    coats: days not planned here cannot be judged (Codex review: a cold last day)."""
     user_rules, gender, *rest = who
-    short = bool(rest) and 0 < rest[0] <= ONE_COAT_DAYS
+    short = bool(rest) and 0 < rest[0] <= min(len(days), len(needs))
     wearable = [i for i in items if i.get("type") not in NON_SLOT_TYPES]
     by_id = {i["id"]: i for i in wearable}
-    coat = None
+    coat, first, k = None, None, -1
     if short and needs:
         k = max(range(min(len(days), len(needs))), key=lambda n: (needs[n].level, -days[n]["lo"]))
         first = _dress(_weather(days[k], needs[k].travel), wearable, {p["id"] for p in pack}, needs[k],
@@ -392,11 +392,12 @@ def dress_mornings(days: list[dict], needs: list[Need], items: list[dict], pack:
         coat = _coat_of(first, by_id)
     ago: dict[str, int] = {}
     out = []
-    for d, need in zip(days, needs, strict=False):
+    for n, (d, need) in enumerate(zip(days, needs, strict=False)):
         w = _weather(d, need.travel)
         packed = {p["id"] for p in pack}
         ctx = (user_rules, gender, ago, until)
-        mine = _dress(w, _one_coat(wearable, coat), packed, need, ctx)
+        # Out of time, the morning that chose the coat is still worn (Codex review).
+        mine = _dress(w, _one_coat(wearable, coat), packed, need, ctx) or (first if n == k else None)
         if mine is None:
             log.info("trip plan: nothing dresses a morning")
             continue
@@ -412,9 +413,29 @@ def dress_mornings(days: list[dict], needs: list[Need], items: list[dict], pack:
         ago.update({v: 1 for v in mine.picks.values() if v})
         out.append({"date": d["date"], "travel": need.travel, "for": list(need.why),
                     "picks": {s: mine.picks.get(s) for s in CATEGORIES}})
-    if coat is not None:
+    # Only once the trip's coat is in the suitcase are the others taken out.
+    if coat is not None and any(p["id"] == coat for p in pack):
         pack[:] = [p for p in pack if p["id"] == coat or not check.is_coat(by_id.get(p["id"]) or {})]
     return out
+
+
+def mornings(days: list[dict], needs: list[Need], items: list[dict], pack: list[dict], who: tuple,
+             budget: tuple) -> tuple[list[dict], str]:
+    """dress_mornings, and the packing text told when it left a coat at home: the text
+    was written before, and must not still say to bring it (Codex review, 2026-12-27).
+    `budget`: (until, the packing text)."""
+    until, text = budget
+    by_id = {i["id"]: i for i in items}
+
+    def coats() -> dict:
+        return {p["id"]: p for p in pack if check.is_coat(by_id.get(p["id"]) or {})}
+    before = coats()
+    plan = dress_mornings(days, needs, items, pack, who, until)
+    kept, left = coats(), [p["label"] for i, p in before.items() if i not in coats()]
+    if left and kept and text:
+        text = (f"• One coat for this trip: {next(iter(kept.values()))['label']}. "
+                f"Left at home: {', '.join(left)}.\n{text}")
+    return plan, text
 
 
 def _coat_of(o: "funnel.Outfit | None", by_id: dict) -> str | None:

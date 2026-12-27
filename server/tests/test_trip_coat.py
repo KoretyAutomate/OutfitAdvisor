@@ -155,3 +155,35 @@ def test_a_cold_day_keeps_the_overcoat_a_mild_office_day_would_not_choose():
     out = tripplan.dress_mornings(days, [need(2, ""), need(3, "office")], closet, pack, ([], "man", 2))
     assert out[0]["picks"]["outer"] == COAT["id"], out[0]["picks"]
     assert jacket["id"] not in {p["id"] for p in pack}
+
+
+def test_the_trip_coat_leaves_room_for_a_sweater_on_board():
+    """A flight after a mild office day, and their rule keeps the sweater off the navy
+    coat: the grey coat, which allows it, is the trip's (Codex review, 2026-12-27)."""
+    from test_trip_plan import day
+    grey = g(215, "outer", "grey wool overcoat", "coat", 5, colors=["grey"])
+    ban = {"kind": "avoid_pair", "a": {"type": "sweater"}, "b": {"type": "coat", "color": "navy"}}
+    closet = [OXFORD, BLUE, TEE, KNIT, COAT, grey, CHINOS, DERBY]
+    days = [day("2027-03-01", 10, 16), day("2027-03-02", 6, 12)]
+    pack = pack_of(*closet)
+    out = tripplan.dress_mornings(days, [need(3, "office"), need(2, "", ("travel",), True)], closet, pack,
+                                  ([ban], "man", 2))
+    assert out[1]["picks"]["mid"] == KNIT["id"] and out[1]["picks"]["outer"] == grey["id"], out[1]["picks"]
+
+
+def test_trial_mornings_rotate_and_the_coat_is_packed_once(monkeypatch):
+    """Served after time runs out, the trial's mornings still change tops; a model's
+    qty 2 for the coat becomes one (Codex review, 2026-12-27)."""
+    real, calls = tripplan._dress, []
+    trials = 1 + 2 * len(NEEDS)
+
+    def then_out(*a, **k):
+        calls.append(1)
+        return real(*a, **k) if len(calls) <= trials else None
+    monkeypatch.setattr(tripplan, "_dress", then_out)
+    pack = [{**p, "qty": 2 if p["id"] in (COAT["id"], PUFFER["id"]) else 1} for p in pack_of(*CLOSET)]
+    flat = [need(2, ""), need(2, ""), need(2, "")]
+    out = tripplan.dress_mornings(DAYS, flat, CLOSET, pack, ([], "man", 3))
+    bases = [d["picks"]["base"] for d in out]
+    assert len(out) == 3 and all(a != b for a, b in zip(bases, bases[1:], strict=False)), bases
+    assert [p["qty"] for p in pack if p["id"] in coats(out)] == [1], pack

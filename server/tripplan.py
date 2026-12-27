@@ -233,14 +233,8 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
         else frozenset()
     hard = o.rank[0] >= 2 or o.rank[1] > 0 or bool(check.hard(check.issues(o.picks, full)) - off)
     below, depth = _below(o.picks, need, at_level, by_id) if _event(need) else (0, 0)
-    # A travel morning is also worn in the cabin with the coat off: what is left must
-    # keep them warm there.
-    # Only a coat comes off: a cardigan worn as the outer layer stays on (Codex review).
     coat = check.is_coat(by_id.get(o.picks.get("outer")) or {})
-    seat = {**o.picks, "outer": None} if coat else o.picks
-    # Cold only (funnel.COLD): boots too warm for the cabin are no reason to wear mesh
-    # trainers into the rain (Codex review, 2026-12-27).
-    cold_seat = cabin is not None and any(i.hard and i.kind in funnel.COLD for i in check.issues(seat, cabin))
+    cold_seat = cabin is not None and _cold_on_board(o.picks, cabin, by_id)
     wet = dry_owned and garment.wets_through(by_id.get(o.picks.get("footwear")) or {})
     # Last: yesterday's shirt or sweater again. Not a fault of the morning — but where
     # home has another as good, a second sweater is worth the suitcase room (user,
@@ -249,6 +243,15 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     shown = [s for s in (*REPEATS, "outer") if s != "outer" or not coat]
     repeat = sum(o.picks.get(s) in yesterday for s in shown)
     return _bare(o.picks, by_id), hard, below, depth, cold_seat, wet, o.rank[0], o.rank[3], o.rank[6], repeat
+
+
+def _cold_on_board(picks: dict, cabin: "check.Day", by_id: dict) -> bool:
+    """A travel morning in the cabin with the coat off — only a coat comes off, a
+    cardigan worn as the outer layer stays on — is cold there. Cold only (funnel.COLD):
+    boots too warm for the cabin are no reason to wear mesh trainers into the rain
+    (Codex review, 2026-12-27)."""
+    seat = {**picks, "outer": None} if check.is_coat(by_id.get(picks.get("outer")) or {}) else picks
+    return any(i.hard and i.kind in funnel.COLD for i in check.issues(seat, cabin))
 
 
 def _below(p: dict, need: Need, at_level: set, by_id: dict) -> tuple[int, int]:
@@ -417,7 +420,9 @@ def dress_mornings(days: list[dict], needs: list[Need], items: list[dict], pack:
                     "picks": {s: mine.picks.get(s) for s in CATEGORIES}})
     # Only once the trip's coat is in the suitcase are the others taken out.
     if coat is not None and any(p["id"] == coat for p in pack):
-        pack[:] = [p for p in pack if p["id"] == coat or not check.is_coat(by_id.get(p["id"]) or {})]
+        # One coat, one of it: a model's qty 2 is still two coats (Codex review).
+        pack[:] = [{**p, "qty": 1} if p["id"] == coat else p for p in pack
+                   if p["id"] == coat or not check.is_coat(by_id.get(p["id"]) or {})]
     return out
 
 
@@ -455,17 +460,24 @@ def _trip_coat(days: list[dict], needs: list[Need], wearable: list[dict], packed
         return favourite, {}
     cands = ([favourite] if favourite else []) + [c for c in owned if c != favourite]
 
+    by_id = {i["id"]: i for i in wearable}
+
     def trial(c: str) -> tuple[int, dict] | None:
-        n, outs = 0, {}
+        # Dressed in order with rotation, as the plan is: its mornings may be served.
+        n, outs, ago = 0, {}, dict[str, int]()
         for k, (d, need) in enumerate(zip(days, needs, strict=False)):
             w = _weather(d, need.travel)
-            o = _dress(w, _one_coat(wearable, c), packed, need, (user_rules, gender, {}, until))
+            o = _dress(w, _one_coat(wearable, c), packed, need, (user_rules, gender, ago, until))
             if o is None:
                 return None
-            full = check.Day.of(w, pk._index(wearable), pk.Prefs(rules=tuple(user_rules),
-                                                                 look=_look(need, gender, time.monotonic())))
-            # Hard issues only: a coat left off on a mild morning is no fault (Codex review).
-            n, outs[k] = n + len(check.hard(check.issues(o.picks, full))), o
+            prefs = pk.Prefs(rules=tuple(user_rules), look=_look(need, gender, time.monotonic()))
+            full = check.Day.of(w, pk._index(wearable), prefs)
+            # Hard issues only — a coat left off on a mild morning is no fault — and the
+            # cabin with the coat off on a travel day (Codex review, 2026-12-27).
+            cabin = need.travel and _cold_on_board(o.picks, check.Day.of(_cabin_weather(w), pk._index(wearable),
+                                                                         prefs), by_id)
+            n, outs[k] = n + len(check.hard(check.issues(o.picks, full))) + cabin, o
+            ago = {**{i: v + 1 for i, v in ago.items()}, **{v: 1 for v in o.picks.values() if v}}
         return n, outs
     done = [(r[0], i, c, r[1]) for i, c in enumerate(cands[:MAX_COATS]) if (r := trial(c)) is not None]
     if not done:

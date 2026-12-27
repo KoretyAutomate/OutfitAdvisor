@@ -34,6 +34,7 @@ from llm import log
 from vocab import CATEGORIES, NON_SLOT_TYPES
 
 PLAN_DAYS = 3        # the first mornings laid out
+ONE_COAT_DAYS = 7    # a trip this short takes one coat (user, 2026-12-27)
 SEARCH_S = 8.0       # one search's budget at most
 # Every search of a request stops by this long after the request began: the phone gives
 # up at 120 s, and the weather and the packing model come first (Codex review, 2026-12-26).
@@ -128,7 +129,7 @@ def _best(w: dict, items: list[dict], need: Need, ctx: tuple,
     # (2026-12-26). A higher event is dressed by what it may choose from (_at_level,
     # _searchable).
     result = funnel.search(funnel.Ctx(day, min(need.level, 3), deadline=min(t0 + SEARCH_S, until)))
-    if not cabin:
+    if not cabin or time.monotonic() >= until:
         return list(result.outfits)
     prefs = pk.Prefs(rules=tuple(user_rules), prefers=habits, look=_look(need, gender, t0))
     on_board = check.Day.of(_cabin_weather(w), wd, prefs)
@@ -139,11 +140,24 @@ def _best(w: dict, items: list[dict], need: Need, ctx: tuple,
     # rain (Codex review); a cardigan it chose as the outer layer stays.
     seated = check.Day.of(_cabin_weather(w), pk._index([i for i in wd.by_item.values() if not check.is_coat(i)]), prefs)
     cab = funnel.search(funnel.Ctx(seated, min(need.level, 3), deadline=min(time.monotonic() + SEARCH_S, until)))
-    dressed = [funnel.Outfit({**d.picks, **{s: co.picks.get(s) for s in TOPS},
-                              **({"outer": co.picks["outer"]} if co.picks.get("outer") else {})},
-                             co.score, co.found, co.shape, co.relaxed)
+    dressed = [funnel.Outfit(_merge(d.picks, co.picks, wd.by_item), co.score, co.found, co.shape, co.relaxed)
                for co in cab.outfits for d in result.outfits]
-    return list(result.outfits) + _cabin_layers([*result.outfits, *dressed], (day, on_board), min(need.level, 3))
+    return list(result.outfits) + _cabin_layers([*result.outfits, *dressed], (day, on_board), min(need.level, 3),
+                                                until)
+
+
+def _merge(dest: dict, seat: dict, by_item: dict) -> dict:
+    """The cabin's tops on the destination's coat, legs and shoes. A dress is its own
+    legs: one chosen for the cabin takes the trousers off, and separates chosen for the
+    cabin over a destination dress bring their own (Codex review, 2026-12-27)."""
+    out = {**dest, **{s: seat.get(s) for s in TOPS}, **({"outer": seat["outer"]} if seat.get("outer") else {})}
+    def dress(p: dict) -> bool:
+        return (by_item.get(p.get("base")) or {}).get("group") == "onepiece"
+    if dress(seat):
+        out["bottoms"] = None
+    elif dress(dest):
+        out["bottoms"] = seat.get("bottoms")
+    return out
 
 
 def _cabin_weather(w: dict) -> dict:
@@ -152,7 +166,7 @@ def _cabin_weather(w: dict) -> dict:
     return _weather({**w, "lo": CABIN_FELT_C, "hi": CABIN_FELT_C})
 
 
-def _cabin_layers(outfits, days: tuple, target: int) -> list:
+def _cabin_layers(outfits, days: tuple, target: int, until: float = math.inf) -> list:
     """On a travel day, each outfit with each other sweater as its mid layer — added
     under the coat, or in place of the one it has. The search ranks for the
     destination and calls the knit unneeded at 6-12C under a coat; on board the coat
@@ -164,8 +178,11 @@ def _cabin_layers(outfits, days: tuple, target: int) -> list:
     day, on_board = days
     out: list = []
     for o in outfits:
-        c = funnel.Ctx(day, target, frozenset(o.relaxed))
-        cc = funnel.Ctx(on_board, target, frozenset(o.relaxed))
+        # The request's time is shared (PLAN_BY_S): past it, what is found stands.
+        if time.monotonic() >= until:
+            break
+        c = funnel.Ctx(day, target, frozenset(o.relaxed), deadline=until)
+        cc = funnel.Ctx(on_board, target, frozenset(o.relaxed), deadline=until)
         priority = funnel.priority_for(c)
         today = frozenset(r for i in day.wd.by_item.values() for r in i.get("roles") or [i["category"]])
         # The outfit as it is (a cabin outfit under the destination's coat), then with
@@ -354,22 +371,37 @@ def _distinct(pools: list[list[dict]]) -> list[list[dict]]:
 def dress_mornings(days: list[dict], needs: list[Need], items: list[dict], pack: list[dict],
                    who: tuple, until: float = math.inf) -> list[dict]:
     """The first mornings, one per need, in date order. `pack` gains any garment of
-    the closet a morning needed (with why). `who`: (their rules, gender). `until`: the
-    time.monotonic() by which every search stops (PLAN_BY_S after the request began).
-    A morning nothing can dress in time is left out rather than invented."""
-    user_rules, gender = who
+    the closet a morning needed (with why). `who`: (their rules, gender[, the trip's
+    length in days]). `until`: the time.monotonic() by which every search stops
+    (PLAN_BY_S after the request began). A morning nothing can dress in time is left
+    out rather than invented.
+
+    A trip of ONE_COAT_DAYS or fewer takes one coat (user, 2026-12-27: "Multiple Outer
+    doesn't make sense ... limit to one outer for this kind of short trip"): chosen by
+    the most demanding morning — the highest dress level, then the coldest — worn on
+    every planned morning, and any other coat leaves the list."""
+    user_rules, gender, *rest = who
+    short = bool(rest) and 0 < rest[0] <= ONE_COAT_DAYS
     wearable = [i for i in items if i.get("type") not in NON_SLOT_TYPES]
     by_id = {i["id"]: i for i in wearable}
+    coat = None
+    if short and needs:
+        k = max(range(min(len(days), len(needs))), key=lambda n: (needs[n].level, -days[n]["lo"]))
+        first = _dress(_weather(days[k], needs[k].travel), wearable, {p["id"] for p in pack}, needs[k],
+                       (user_rules, gender, {}, until))
+        coat = _coat_of(first, by_id)
     ago: dict[str, int] = {}
     out = []
     for d, need in zip(days, needs, strict=False):
         w = _weather(d, need.travel)
         packed = {p["id"] for p in pack}
         ctx = (user_rules, gender, ago, until)
-        mine = _dress(w, wearable, packed, need, ctx)
+        mine = _dress(w, _one_coat(wearable, coat), packed, need, ctx)
         if mine is None:
             log.info("trip plan: nothing dresses a morning")
             continue
+        if short and coat is None:
+            coat = _coat_of(mine, by_id)
         why = "for " + " and ".join(need.why) if need.why else "to complete a planned morning"
         for iid in dict.fromkeys(v for v in mine.picks.values() if v):
             if iid not in packed and iid in by_id:
@@ -380,7 +412,20 @@ def dress_mornings(days: list[dict], needs: list[Need], items: list[dict], pack:
         ago.update({v: 1 for v in mine.picks.values() if v})
         out.append({"date": d["date"], "travel": need.travel, "for": list(need.why),
                     "picks": {s: mine.picks.get(s) for s in CATEGORIES}})
+    if coat is not None:
+        pack[:] = [p for p in pack if p["id"] == coat or not check.is_coat(by_id.get(p["id"]) or {})]
     return out
+
+
+def _coat_of(o: "funnel.Outfit | None", by_id: dict) -> str | None:
+    """The coat an outfit wears, if its outer layer is one (a cardigan is not)."""
+    iid = o.picks.get("outer") if o is not None else None
+    return iid if iid and check.is_coat(by_id.get(iid) or {}) else None
+
+
+def _one_coat(items: list[dict], coat: str | None) -> list[dict]:
+    """The wardrobe with every coat but the trip's taken out, once there is one."""
+    return items if coat is None else [i for i in items if i["id"] == coat or not check.is_coat(i)]
 
 
 def prompt_line(dates: list[str], needs: list[Need]) -> str:

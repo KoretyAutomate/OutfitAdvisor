@@ -186,3 +186,26 @@ def test_the_cabin_outfit_keeps_dry_shoes_on_a_wet_day():
                              frozenset(p["id"] for p in polos), cabin=True)
     warm = [o for o in offered if o.picks.get("base") == OXFORD["id"] and o.picks.get("mid") == KNIT["id"]]
     assert warm and all(o.picks.get("footwear") == boots["id"] for o in warm), [o.picks for o in warm]
+
+
+def test_a_dress_and_trousers_never_meet_in_the_cabin_merge():
+    """A dress is its own legs: one chosen for the cabin takes the trousers off, and
+    separates over a destination dress bring theirs (Codex review, 2026-12-27)."""
+    dress = g(200, "base", "navy knit dress", "dress", 3, group="onepiece")
+    by_item = {i["id"]: i for i in (dress, TEE, CHINOS)}
+    seps = {"base": TEE["id"], "bottoms": CHINOS["id"], "footwear": SNEAK["id"], "outer": COAT["id"]}
+    one = {"base": dress["id"], "bottoms": None, "footwear": SNEAK["id"]}
+    assert tripplan._merge(seps, one, by_item)["bottoms"] is None
+    assert tripplan._merge(one, seps, by_item)["bottoms"] == CHINOS["id"]
+    assert tripplan._merge(seps, {"base": OXFORD["id"], "mid": KNIT["id"]}, by_item)["bottoms"] == CHINOS["id"]
+
+
+def test_the_cabin_step_stops_at_the_request_deadline():
+    """Past the request's time nothing more is expanded (Codex review)."""
+    import time
+    w = tripplan._weather(day("2027-01-11", 6, 12), True)
+    outs = tripplan._best(w, [TEE, KNIT, COAT, CHINOS, SNEAK], need(2, "", ("travel",), True),
+                          ([], "man", {}, float("inf")))
+    t = time.monotonic()
+    assert tripplan._cabin_layers(outs, (None, None), 2, until=time.monotonic() - 1) == []
+    assert time.monotonic() - t < 0.05

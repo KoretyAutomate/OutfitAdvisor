@@ -474,7 +474,7 @@ def test_the_interview_reaches_the_plan_and_the_prompt(api):
 
 
 def test_an_occasion_of_another_kind_is_refused():
-    body = _body(occasions=[{"date": dt.date.today().isoformat(), "kind": "BLUEPRINT final interview"}])
+    body = _body(occasions=[{"date": dt.date.today().isoformat(), "kind": "Acme final interview"}])
     assert TestClient(srv.app).post("/packing", json=body).status_code == 422
 
 

@@ -333,10 +333,10 @@ async def packing(req: PackingRequest):
             added = trippack.topup_line(before, trippack.counts(pack), trip_days, gone)
             if added and text:
                 text = f"• {added}\n{text}"
-            # Never what the list left at home, nor legs the trip rules out (packing.plannable).
+            # Not what the list left home, nor legs the trip rules out; one coat if short.
+            who, until = (rules.clean_rules(req.rules), req.gender, trip_days), t0 + tripplan.PLAN_BY_S
             plan = await asyncio.to_thread(tripplan.dress_mornings, felt[0][:len(needs)], needs,
-                                           trippack.plannable(items, gone, (lo, hi)), pack,
-                                           (rules.clean_rules(req.rules), req.gender), t0 + tripplan.PLAN_BY_S)
+                                           trippack.plannable(items, gone, (lo, hi)), pack, who, until)
 
             # Capacity reconciliation. The LLM cannot pack more than the user owns
             # (llm.py clamps qty), so a shortfall shows up as SILENCE — a 14-day

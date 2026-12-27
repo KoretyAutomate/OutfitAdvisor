@@ -91,6 +91,7 @@ CABIN_C = 20   # a plane or a long train's cabin, as the packing prompt has told
 # How the cabin feels after hours sitting still, the coat in the overhead bin: colder
 # than its air (user, 2026-12-27: "Airplanes are usually cold and need a solution").
 CABIN_FELT_C = 16
+CABIN_OFF = frozenset({"hot-mid"})   # what a travel morning may be at the destination: a sweater that comes off
 
 
 def _weather(d: dict, travel: bool = False) -> dict:
@@ -126,31 +127,45 @@ def _best(w: dict, items: list[dict], need: Need, ctx: tuple,
     # (2026-12-26). A higher event is dressed by what it may choose from (_at_level,
     # _searchable).
     result = funnel.search(funnel.Ctx(day, min(need.level, 3), deadline=min(t0 + SEARCH_S, until)))
-    return list(result.outfits) + (_cabin_layers(result.outfits, day, min(need.level, 3)) if cabin else [])
+    if not cabin:
+        return list(result.outfits)
+    on_board = check.Day.of(_cabin_weather(w), wd, pk.Prefs(rules=tuple(user_rules), prefers=habits,
+                                                            look=_look(need, gender, t0)))
+    return list(result.outfits) + _cabin_layers(result.outfits, (day, on_board), min(need.level, 3))
 
 
-def _cabin_layers(outfits, day: "check.Day", target: int) -> list:
+def _cabin_weather(w: dict) -> dict:
+    """The cabin as a day: felt CABIN_FELT_C throughout, dry."""
+    return _weather({**w, "lo": CABIN_FELT_C, "hi": CABIN_FELT_C, "rain": 0, "isRain": False, "isSnow": False})
+
+
+def _cabin_layers(outfits, days: tuple, target: int) -> list:
     """On a travel day, each outfit with each other sweater as its mid layer — added
     under the coat, or in place of the one it has. The search ranks for the
     destination and calls the knit unneeded at 6-12C under a coat; on board the coat
     comes off (Codex review, 2026-12-27). Each variant goes through the search's own
     filters and judgement: the garment's band and heat (funnel._keeps), the pairing
-    rules, and a rank of its own (funnel._evaluate) — not the outfit's carried over."""
+    rules, and a rank of its own (funnel._evaluate) — not the outfit's carried over.
+    The sweater's warmth is the cabin's to judge, not the arrival's: it comes off
+    after landing (Codex review: a warm sweater was ruled out at 24-30C)."""
+    day, on_board = days
     out: list = []
     for o in outfits:
         c = funnel.Ctx(day, target, frozenset(o.relaxed))
+        cc = funnel.Ctx(on_board, target, frozenset(o.relaxed))
         priority = funnel.priority_for(c)
         today = frozenset(r for i in day.wd.by_item.values() for r in i.get("roles") or [i["category"]])
         for iid, it in day.wd.by_item.items():
             if iid in o.picks.values() or "mid" not in (it.get("roles") or [it["category"]]) or check.is_coat(it):
                 continue
-            if funnel._keeps(c, "mid", iid, funnel._widen(c)) is not None:
+            if funnel._keeps(cc, "mid", iid, funnel._widen(cc)) is not None:
                 continue
             picks = {s: i for s, i in o.picks.items() if s in CATEGORIES}
             picks["mid"] = iid
             shape = tuple(s for s in ("base", "mid", "outer") if picks.get(s))
             if funnel.clash(c, picks) is None:
-                out += funnel._evaluate(c, [(shape, picks)], priority, today)
+                out += (funnel._evaluate(c, [(shape, picks)], priority, today)
+                        or funnel._evaluate(cc, [(shape, picks)], priority, today))
     return out
 
 
@@ -172,7 +187,10 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     # unavoidable gap — no knit, summer legs, no snow boots — is a hard issue when home
     # has the answer (Codex review, 2026-12-26; the search's last resort even serves
     # summer legs as fine when the garments it was given have nothing warmer).
-    hard = o.rank[0] >= 2 or o.rank[1] > 0 or bool(check.hard(check.issues(o.picks, full)))
+    # On a travel day the sweater is the cabin's, off after landing: its heat at the
+    # destination is no fault.
+    off = CABIN_OFF if cabin is not None else frozenset()
+    hard = o.rank[0] >= 2 or o.rank[1] > 0 or bool(check.hard(check.issues(o.picks, full)) - off)
     below, depth = _below(o.picks, need, at_level, by_id) if _event(need) else (0, 0)
     # A travel morning is also worn in the cabin with the coat off: what is left must
     # keep them warm there.
@@ -268,9 +286,8 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     look = _look(need, gender, time.monotonic())
     full = check.Day.of(w, pk._index(wearable), pk.Prefs(rules=tuple(user_rules), look=look))
     yesterday = frozenset(i for i, n in ctx[2].items() if n == 1)
-    cabin = None if not need.travel else check.Day.of(
-        _weather({**w, "lo": CABIN_FELT_C, "hi": CABIN_FELT_C, "rain": 0, "isRain": False, "isSnow": False}),
-        pk._index(wearable), pk.Prefs(rules=tuple(user_rules), look=look))
+    cabin = None if not need.travel else check.Day.of(_cabin_weather(w), pk._index(wearable),
+                                                      pk.Prefs(rules=tuple(user_rules), look=look))
     judge = ({i["id"] for i in top}, {i["id"]: i for i in wearable}, dry_owned, full, yesterday, cabin)
     # The suitcase; then it plus the shirts and sweaters at home, where a repeat is
     # mended without bringing trousers and shoes along; then the whole closet.

@@ -424,6 +424,17 @@ def test_a_travel_morning_stays_warm_in_the_cabin_with_the_coat_off():
     assert {p["id"] for p in pack} == before, [p["label"] for p in pack if p["id"] not in before]
 
 
+def test_a_flight_to_a_hot_city_wears_the_warm_sweater_on_board():
+    """24-30C on arrival and only a warm sweater owned: it is worn on board and comes
+    off after landing; its heat at the destination is no fault (Codex review)."""
+    heavy = g(170, "mid", "chunky wool sweater", "sweater", 4)
+    closet = [TEE, heavy, CHINOS, SNEAK]
+    d = plan(pack_of(*closet), [need(2, "", ("travel",), True)], closet=closet,
+             days=[day("2027-07-01", 24, 30)])[0]["picks"]
+    stay = plan(pack_of(*closet), [need(2, "")], closet=closet, days=[day("2027-07-01", 24, 30)])[0]["picks"]
+    assert d["mid"] == heavy["id"] and stay["mid"] is None, (d, stay)
+
+
 def test_a_cool_flight_gets_the_sweater_under_the_coat():
     """6-12C on arrival: the search calls a T-shirt under the coat enough and never
     offers the sweater; on board the coat comes off (Codex review, 2026-12-27)."""

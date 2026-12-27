@@ -140,8 +140,14 @@ def _best(w: dict, items: list[dict], need: Need, ctx: tuple,
     # rain (Codex review); a cardigan it chose as the outer layer stays.
     seated = check.Day.of(_cabin_weather(w), pk._index([i for i in wd.by_item.values() if not check.is_coat(i)]), prefs)
     cab = funnel.search(funnel.Ctx(seated, min(need.level, 3), deadline=min(time.monotonic() + SEARCH_S, until)))
-    dressed = [funnel.Outfit(_merge(d.picks, co.picks, wd.by_item), co.score, co.found, co.shape, co.relaxed)
-               for co in cab.outfits for d in result.outfits]
+    # And with the cabin's own trousers too: shorts for a hot arrival are cold legs on
+    # board (Codex review, 2026-12-27).
+    dressed = []
+    for co in cab.outfits:
+        for d in result.outfits:
+            m = _merge(d.picks, co.picks, wd.by_item)
+            for p in (m, {**m, "bottoms": co.picks.get("bottoms")}):
+                dressed.append(funnel.Outfit(p, co.score, co.found, co.shape, co.relaxed))
     return list(result.outfits) + _cabin_layers([*result.outfits, *dressed], (day, on_board), min(need.level, 3),
                                                 until)
 

@@ -209,3 +209,14 @@ def test_the_cabin_step_stops_at_the_request_deadline():
     t = time.monotonic()
     assert tripplan._cabin_layers(outs, (None, None), 2, until=time.monotonic() - 1) == []
     assert time.monotonic() - t < 0.05
+
+
+def test_a_flight_to_the_heat_wears_trousers_on_board():
+    """Four pairs of shorts fill the destination's shortlist at 28-34C; the cabin's own
+    search finds the chinos, and the morning keeps them (Codex review, 2026-12-27)."""
+    shorts = [g(220 + k, "bottoms", f"khaki shorts {k}", "shorts", 1) for k in range(4)]
+    light = g(230, "bottoms", "light cotton chinos", "chinos", 2)   # fine at 34C, warm enough at 16C
+    closet = [TEE, KNIT, *shorts, light, SNEAK]
+    d = plan(pack_of(*closet), [need(2, "", ("travel",), True)], closet=closet,
+             days=[day("2027-07-01", 28, 34)])[0]["picks"]
+    assert d["bottoms"] == light["id"], d

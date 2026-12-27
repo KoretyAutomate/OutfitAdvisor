@@ -50,6 +50,7 @@ KINDS = {
 }
 TRAVEL = (2, "", "travel")
 TAILORED = frozenset({"blazer"})   # vocab's "Blazer / suit jacket": what an interview wears
+REPEATS = ("base", "mid")   # the shown tops a morning should not repeat from the day before
 
 
 @dataclass(frozen=True)
@@ -128,14 +129,14 @@ def _best(w: dict, items: list[dict], need: Need, ctx: tuple,
 def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     """How an outfit falls short, worst first. `ctx`: (_at_level's ids, the garments
     by id, a wet morning with a dry pair owned, the day as check.Day sees it over the
-    whole wardrobe). What the morning goes out without (_bare); a hard issue (cold
+    whole wardrobe, yesterday's garments). What the morning goes out without (_bare); a hard issue (cold
     included: funnel._evaluate's tier 2-3, rank[1], or check.issues over the whole
     wardrobe); then, on a day with an event, how far it falls below the event's level
     (_below: how many, then by how much); then wet feet, judged against the WHOLE wardrobe — a search of the
     suitcase alone cannot see the boots at home and calls its mesh pair fine (Codex
     review, 2026-12-26); then the rest of the weather tier (out of season, no knit under
     the coat: rank[0], [3]) and the layers short of the day ([6])."""
-    at_level, by_id, dry_owned, full = ctx
+    at_level, by_id, dry_owned, full, yesterday = ctx
     # The daily check against EVERYTHING they own: what a search of the suitcase calls an
     # unavoidable gap — no knit, summer legs, no snow boots — is a hard issue when home
     # has the answer (Codex review, 2026-12-26; the search's last resort even serves
@@ -143,7 +144,11 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     hard = o.rank[0] >= 2 or o.rank[1] > 0 or bool(check.hard(check.issues(o.picks, full)))
     below, depth = _below(o.picks, need, at_level, by_id) if _event(need) else (0, 0)
     wet = dry_owned and garment.wets_through(by_id.get(o.picks.get("footwear")) or {})
-    return _bare(o.picks, by_id), hard, below, depth, wet, o.rank[0], o.rank[3], o.rank[6]
+    # Last: yesterday's shirt or sweater again. Not a fault of the morning — but where
+    # home has another as good, a second sweater is worth the suitcase room (user,
+    # 2026-12-27: "Why is the sweater the same for all of the days?").
+    repeat = sum(o.picks.get(s) in yesterday for s in REPEATS)
+    return _bare(o.picks, by_id), hard, below, depth, wet, o.rank[0], o.rank[3], o.rank[6], repeat
 
 
 def _below(p: dict, need: Need, at_level: set, by_id: dict) -> tuple[int, int]:
@@ -221,7 +226,8 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     user_rules, gender = ctx[0], ctx[1]
     look = _look(need, gender, time.monotonic())
     full = check.Day.of(w, pk._index(wearable), pk.Prefs(rules=tuple(user_rules), look=look))
-    judge = ({i["id"] for i in top}, {i["id"]: i for i in wearable}, dry_owned, full)
+    yesterday = frozenset(i for i, n in ctx[2].items() if n == 1)
+    judge = ({i["id"] for i in top}, {i["id"]: i for i in wearable}, dry_owned, full, yesterday)
     for pool in _distinct([top, wearable] if _event(need) else [top]):
         pool = _searchable(pool, need)
         for whole in (False, True):

@@ -381,6 +381,21 @@ def test_below_the_level_counts_depth_even_where_the_whole_slot_was_let_in():
     assert worse[0] == better[0] and worse[1] == better[1] + 1, (worse, better)
 
 
+def test_the_sweater_changes_when_home_has_another():
+    """One sweater packed for three cold mornings, another at home: the second comes
+    along rather than the same sweater three days running (user, 2026-12-27)."""
+    knit2 = g(120, "mid", "grey lambswool sweater", "sweater", 3)
+    closet = [OXFORD, BLUE, TEE, KNIT, knit2, COAT, CHINOS, SNEAK]
+    pack = pack_of(OXFORD, BLUE, TEE, KNIT, COAT, CHINOS, SNEAK)
+    mids = [d["picks"]["mid"] for d in plan(pack, [need(2, ""), need(2, ""), need(2, "")], closet=closet)]
+    assert all(m for m in mids) and all(a != b for a, b in zip(mids, mids[1:], strict=False)), mids
+    assert any(p["id"] == knit2["id"] for p in pack), "the second sweater is packed"
+    # Only one owned: it is worn again, nothing is invented.
+    alone = [OXFORD, BLUE, TEE, KNIT, COAT, CHINOS, SNEAK]
+    mids = [d["picks"]["mid"] for d in plan(pack_of(*alone), [need(2, "")] * 3, closet=alone)]
+    assert mids == [KNIT["id"]] * 3, mids
+
+
 def test_socks_are_never_the_shoes():
     socks = g(20, "footwear", "black socks", "socks", 1, count=6)
     pack = pack_of(OXFORD, KNIT, COAT, CHINOS, socks)

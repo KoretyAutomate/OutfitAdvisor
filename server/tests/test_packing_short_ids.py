@@ -37,12 +37,10 @@ def test_the_model_sees_short_ids_and_never_the_phones():
     assert "itm-" not in seen["prompt"]
 
 
-def test_short_ids_come_back_as_the_phones_in_pack_and_plan():
-    r, _ = _run_packing(lambda p: '{"pack": [{"id": "p2", "qty": 1, "why": "a"}], "bullets": ["x"], '
-                                  '"plan": [{"bottoms": "p2", "base": "p9"}]}')
+def test_short_ids_come_back_as_the_phones_in_pack():
+    r, _ = _run_packing(lambda p: '{"pack": [{"id": "p2", "qty": 1, "why": "a"}], "bullets": ["x"]}')
     assert [x["id"] for x in r["pack"]] == [LONG[1]["id"]]
-    assert r["plan"][0]["bottoms"] == LONG[1]["id"]
-    assert r["plan"][0]["base"] == "p9", "an unknown alias is left for validate_plan to refuse"
+    assert "plan" not in r, "the mornings are tripplan.py's, not the model's (2026-12-26)"
 
 
 def test_an_alias_that_was_never_listed_is_a_bad_id():

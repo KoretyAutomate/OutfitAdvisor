@@ -1,9 +1,7 @@
 """schemas.py — the request bodies, and the sanitizer they all share.
 
-Split out of app.py on 2026-08-24, when it crossed the 600-line ceiling. These are
-the shapes the phone sends; app.py is the routing and the orchestration. Keeping
-them apart also keeps the validators next to each other, which matters because
-they encode one rule between them: free text that is destined for an LLM prompt is
+Split out of app.py (2026-08-24): the shapes the phone sends, validators side by
+side, because they share one rule — free text destined for an LLM prompt is
 length-capped and character-stripped HERE, once, so no endpoint has to remember.
 
 Injection posture lives here too — see the note on _TEXT_OK.
@@ -503,25 +501,26 @@ class ShoppingRequest(BaseModel):
         return [g for g in v if g.slot != vocab.LEGACY_CATEGORY]
 
 
-# Moved here from app.py on 2026-08-31, at the 600-line ceiling. They were the
-# last two request shapes still living in the router, and this module exists for
-# exactly that — see its docstring.
+# Moved here from app.py on 2026-08-31, at the 600-line ceiling (see the docstring).
 class ClassifyRequest(BaseModel):
     # ~3MB of raw image, base64-encoded (~4M chars). The phone downscales to
     # ~512px first, so a real request is far smaller.
     imageB64: str = Field(..., min_length=100, max_length=4_200_000)
-    # The wearer's warmth scale, so the number the classifier WRITES means the same
-    # thing as the number the outfit guard READS (2026-08-30). A jumper photographed
-    # in Singapore and the same jumper in Oslo were both given a 4.
+    # The wearer's warmth scale, so the classifier WRITES what the guard READS (2026-08-30):
+    # a jumper photographed in Singapore and in Oslo were both given a 4.
     climate: ClimateAnchors | None = None
 
 
+class TripOccasion(BaseModel):
+    """What one trip day is for, classified ON THE PHONE from its calendar (2026-12-26)."""
+    date: dt.date
+    kind: Literal["interview", "formal", "work", "dinner"]
+
+
 class PackingRequest(BaseModel):
-    """Trip packing. NOTE what is deliberately ABSENT: the calendar event's title,
-    notes, attendees, and location STRING. The phone resolves the destination to
-    coordinates at confirm time and sends only those. The server never learns where
-    the user is going by name, and cannot — that is the point (see PLAN.md Trips /
-    privacy posture)."""
+    """Trip packing. Deliberately ABSENT: every event's title, notes, attendees and
+    location string. The destination arrives as coordinates and a day's events as
+    kinds (TripOccasion): the server never learns where, or what, by name."""
 
     lat: float = Field(..., ge=-90, le=90)
     lon: float = Field(..., ge=-180, le=180)
@@ -549,6 +548,7 @@ class PackingRequest(BaseModel):
     # dropped by rules.clean_rules, never a 422.
     tempOffset: float = Field(0.0, ge=-6, le=6)
     rules: list[dict] | None = Field(None, max_length=24)
+    occasions: list[TripOccasion] = Field(default_factory=list, max_length=124)
 
     @field_validator("end")
     @classmethod

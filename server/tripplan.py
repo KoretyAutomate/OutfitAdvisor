@@ -53,6 +53,11 @@ TRAVEL = (2, "", "travel")
 TAILORED = frozenset({"blazer"})   # vocab's "Blazer / suit jacket": what an interview wears
 TOPS = ("inner", "base", "mid")   # what the cabin search decides on a travel morning
 REPEATS = ("base", "mid")   # the shown tops a morning should not repeat from the day before
+# At an interview's level, the kinds a level ties with smarter ones (garment.TYPE_LEVEL
+# calls a polo a 3 like a button-up, leather sneakers a 3 like chukkas): left out where
+# the same slot has another (user, 2026-12-27: an interview in a polo and sneakers, the
+# button-up and the boots packed).
+CASUAL_KINDS = {"base": frozenset({"polo", "t_shirt", "tank"}), "footwear": frozenset({"sneakers"})}
 
 
 @dataclass(frozen=True)
@@ -322,6 +327,22 @@ def _at_level(items: list[dict], need: Need) -> list[dict]:
         if ok:
             out.append(i if ok == roles(i) else {**i, "roles": ok, "category": i["category"] if i["category"] in ok
                                                  else ok[0]})
+    return _smartest(out, roles) if need.level >= 4 else out
+
+
+def _smartest(items: list[dict], roles) -> list[dict]:
+    """CASUAL_KINDS out of their slot where another garment as high a level can play
+    it: sandals are no reason to leave the sneakers home."""
+    out = items
+    for role, casual in CASUAL_KINDS.items():
+        top = max((garment.level(i) for i in out if role in roles(i) and i.get("type") not in casual), default=0)
+        kept = []
+        for i in out:
+            ok = [r for r in roles(i) if r != role or i.get("type") not in casual or garment.level(i) > top]
+            if ok:
+                kept.append(i if ok == roles(i) else {**i, "roles": ok, "category": i["category"]
+                                                      if i["category"] in ok else ok[0]})
+        out = kept
     return out
 
 

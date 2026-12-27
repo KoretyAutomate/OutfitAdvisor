@@ -483,3 +483,22 @@ def test_an_older_app_without_occasions_still_plans(api):
     del body["occasions"]
     d = api.post("/packing", json=body).json()
     assert len(d["plan"]) == 3 and d["plan"][1]["for"] == []
+
+
+def test_an_interview_wears_boots_and_no_polo_where_smarter_ones_are_owned():
+    """Polo and button-up are both a 3, and so are leather sneakers and chukkas: the
+    interview took the polo and the sneakers (user, 2026-12-27). Both packed, and with
+    the smarter pair left at home it is fetched. Under the marl sweater the patterned
+    shirt cannot go (one pattern or texture), so no collar: never the polo."""
+    polo = g(130, "base", "navy long-sleeve polo", "polo", 2)
+    shirt = g(131, "base", "navy patterned button-up shirt", "shirt", 2)
+    knit = g(132, "mid", "grey marl crew-neck sweater", "sweater", 3)
+    duffle = g(133, "outer", "grey duffle coat", "coat", 5)
+    cargo = g(134, "bottoms", "black cargo pants", "pants", 3)
+    sneak = g(135, "footwear", "white leather sneakers", "sneakers", 2)
+    chukka = g(136, "footwear", "black suede chukka boots", "boots", 3)
+    closet = [polo, shirt, knit, duffle, cargo, sneak, chukka]
+    interview = [need(4, "office", ("an interview",))]
+    for packed in (closet, [polo, knit, duffle, cargo, sneak]):
+        p = plan(pack_of(*packed), interview, closet=closet, days=[day("2026-12-29", 2, 8)])[0]["picks"]
+        assert p["base"] != polo["id"] and p["footwear"] == chukka["id"], p

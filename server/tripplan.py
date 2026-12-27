@@ -129,9 +129,17 @@ def _best(w: dict, items: list[dict], need: Need, ctx: tuple,
     result = funnel.search(funnel.Ctx(day, min(need.level, 3), deadline=min(t0 + SEARCH_S, until)))
     if not cabin:
         return list(result.outfits)
-    on_board = check.Day.of(_cabin_weather(w), wd, pk.Prefs(rules=tuple(user_rules), prefers=habits,
-                                                            look=_look(need, gender, t0)))
-    return list(result.outfits) + _cabin_layers(result.outfits, (day, on_board), min(need.level, 3))
+    prefs = pk.Prefs(rules=tuple(user_rules), prefers=habits, look=_look(need, gender, t0))
+    on_board = check.Day.of(_cabin_weather(w), wd, prefs)
+    # The cabin searched for itself, coats in the overhead bin: its own top tier is warm
+    # on board, whatever the destination's four were (Codex review, 2026-12-27: four
+    # polos filled it and no sweater goes over a polo). Each gets the destination's coat.
+    seated = check.Day.of(_cabin_weather(w), pk._index([i for i in wd.by_item.values() if not check.is_coat(i)]), prefs)
+    cab = funnel.search(funnel.Ctx(seated, min(need.level, 3), deadline=min(time.monotonic() + SEARCH_S, until)))
+    coats = {o.picks.get("outer") for o in result.outfits if check.is_coat(wd.by_item.get(o.picks.get("outer")) or {})}
+    dressed = [funnel.Outfit({**o.picks, "outer": k}, o.score, o.found, o.shape, o.relaxed) for o in cab.outfits
+               for k in coats or {None}]
+    return list(result.outfits) + _cabin_layers([*result.outfits, *dressed], (day, on_board), min(need.level, 3))
 
 
 def _cabin_weather(w: dict) -> dict:
@@ -155,6 +163,13 @@ def _cabin_layers(outfits, days: tuple, target: int) -> list:
         cc = funnel.Ctx(on_board, target, frozenset(o.relaxed))
         priority = funnel.priority_for(c)
         today = frozenset(r for i in day.wd.by_item.values() for r in i.get("roles") or [i["category"]])
+        # The outfit as it is (a cabin outfit under the destination's coat), then with
+        # each other sweater as its mid.
+        picks = {s: i for s, i in o.picks.items() if s in CATEGORIES}
+        shape = tuple(s for s in ("base", "mid", "outer") if picks.get(s))
+        if o.rank == () and funnel.clash(c, picks) is None:
+            out += funnel._evaluate(c, [(shape, picks)], priority, today) or funnel._evaluate(cc, [(shape, picks)],
+                                                                                               priority, today)
         for iid, it in day.wd.by_item.items():
             if iid in o.picks.values() or "mid" not in (it.get("roles") or [it["category"]]) or check.is_coat(it):
                 continue

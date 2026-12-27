@@ -477,6 +477,27 @@ def test_a_cardigan_worn_as_the_outer_layer_rotates_too():
     assert not all(cardi["id"] in w for w in worn), worn
 
 
+def test_four_polos_do_not_crowd_the_cabin_sweater_out():
+    """A meetings day after a 6-12C flight: four polos fill the destination's shortlist
+    and no sweater goes over a polo; the cabin's own search finds shirt and sweater
+    (Codex review, 2026-12-27)."""
+    polos = [g(180 + k, "base", f"navy pique polo {k}", "polo", 2) for k in range(4)]
+    closet = [*polos, OXFORD, KNIT, COAT, CHINOS, DERBY]
+    d = plan(pack_of(*closet), [need(3, "office", ("meetings",), True)], closet=closet,
+             days=[day("2027-01-11", 6, 12)])[0]["picks"]
+    assert d["mid"] == KNIT["id"] and d["base"] == OXFORD["id"] and d["outer"] == COAT["id"], d
+    # Polos preferred, so the destination's four are polos and coat: the cabin's own
+    # search still offers the shirt and sweater under that coat.
+    w = tripplan._weather(day("2027-01-11", 6, 12), True)
+    polo_first = frozenset(p["id"] for p in polos)
+    ctx = ([], "man", {}, float("inf"))
+    shortlist = tripplan._best(w, closet, need(3, "office", ("meetings",), True), ctx, polo_first)
+    assert all(o.picks["base"] in polo_first for o in shortlist), "the fixture fills the shortlist with polos"
+    offered = tripplan._best(w, closet, need(3, "office", ("meetings",), True), ctx, polo_first, cabin=True)
+    assert any(o.picks.get("base") == OXFORD["id"] and o.picks.get("mid") == KNIT["id"]
+               and o.picks.get("outer") == COAT["id"] for o in offered), [o.picks for o in offered]
+
+
 def test_a_rainy_flight_still_gets_the_dry_boots():
     """Rain at 0-4C on a travel day: waterproof boots too warm for the cabin are no
     reason to keep the mesh trainers (Codex review, 2026-12-27)."""

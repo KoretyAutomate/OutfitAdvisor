@@ -442,6 +442,15 @@ def test_a_cool_flight_gets_the_sweater_under_the_coat():
     d = plan(pack_of(*closet), [need(2, "", ("travel",), True)], closet=closet,
              days=[day("2027-05-01", 18, 24)])[0]["picks"]
     assert d["mid"] == KNIT["id"], d
+    # Each variant is judged afresh (funnel._evaluate): no light jacket over the sweater
+    # where the sweater alone does, and the dress-level band holds — a level-4 knit
+    # listed first does not beat the in-band one (Codex review, 2026-12-27).
+    jacket = g(130, "outer", "navy light jacket", "jacket", 3)
+    smart = g(160, "mid", "black cashmere turtleneck", "turtleneck", 3, roles=["mid"], level=4)
+    closet = [TEE, *thin, smart, jacket, KNIT, CHINOS, SNEAK]
+    d = plan(pack_of(*closet), [need(2, "", ("travel",), True)], closet=closet,
+             days=[day("2027-05-01", 18, 24)])[0]["picks"]
+    assert d["mid"] == KNIT["id"] and d["outer"] is None, d
 
 
 def test_a_cardigan_worn_as_the_outer_layer_rotates_too():

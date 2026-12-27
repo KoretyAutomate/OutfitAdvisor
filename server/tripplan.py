@@ -20,7 +20,6 @@ answer wins and its garments join the pack.
 
 PRIVACY: the phone sends a day's KIND only ("interview"), never an event's title.
 """
-import dataclasses
 import datetime as dt
 import math
 import time
@@ -109,7 +108,7 @@ def _look(need: Need, gender: str, t0: float) -> style.Look:
 
 
 def _best(w: dict, items: list[dict], need: Need, ctx: tuple,
-          prefer: set | frozenset = frozenset()) -> list:
+          prefer: set | frozenset = frozenset(), cabin: bool = False) -> list:
     """The daily advice's top tier for this morning from these garments (funnel.K at
     most, the ones it would offer its chooser), or none.
     `prefer`: garments to choose on a tie, as a habit is (funnel.priority_for) — the
@@ -127,7 +126,32 @@ def _best(w: dict, items: list[dict], need: Need, ctx: tuple,
     # (2026-12-26). A higher event is dressed by what it may choose from (_at_level,
     # _searchable).
     result = funnel.search(funnel.Ctx(day, min(need.level, 3), deadline=min(t0 + SEARCH_S, until)))
-    return list(result.outfits)
+    return list(result.outfits) + (_cabin_layers(result.outfits, day, min(need.level, 3)) if cabin else [])
+
+
+def _cabin_layers(outfits, day: "check.Day", target: int) -> list:
+    """On a travel day, each outfit with each other sweater as its mid layer — added
+    under the coat, or in place of the one it has. The search ranks for the
+    destination and calls the knit unneeded at 6-12C under a coat; on board the coat
+    comes off (Codex review, 2026-12-27). Each variant goes through the search's own
+    filters and judgement: the garment's band and heat (funnel._keeps), the pairing
+    rules, and a rank of its own (funnel._evaluate) — not the outfit's carried over."""
+    out: list = []
+    for o in outfits:
+        c = funnel.Ctx(day, target, frozenset(o.relaxed))
+        priority = funnel.priority_for(c)
+        today = frozenset(r for i in day.wd.by_item.values() for r in i.get("roles") or [i["category"]])
+        for iid, it in day.wd.by_item.items():
+            if iid in o.picks.values() or "mid" not in (it.get("roles") or [it["category"]]) or check.is_coat(it):
+                continue
+            if funnel._keeps(c, "mid", iid, funnel._widen(c)) is not None:
+                continue
+            picks = {s: i for s, i in o.picks.items() if s in CATEGORIES}
+            picks["mid"] = iid
+            shape = tuple(s for s in ("base", "mid", "outer") if picks.get(s))
+            if funnel.clash(c, picks) is None:
+                out += funnel._evaluate(c, [(shape, picks)], priority, today)
+    return out
 
 
 def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
@@ -256,38 +280,12 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
         # By what it can be worn as: a cardigan filed as outer is still a mid (Codex review).
         tops = [i for i in pool if i["id"] in packed or set(i.get("roles") or [i["category"]]) & set(REPEATS)]
         for reach, prefer in ((suitcase, frozenset()), (tops, packed), (pool, packed)):
-            for o in _with_cabin_layer(_best(w, reach, need, ctx, prefer), reach, judge, min(need.level, 3)):
+            for o in _best(w, reach, need, ctx, prefer, cabin=judge[5] is not None):
                 if best is None or _short(o, need, judge) < _short(best, need, judge):
                     best = o
             if best is not None and not any(_short(best, need, judge)):
                 return best
     return best
-
-
-def _with_cabin_layer(outfits: list, reach: list[dict], judge: tuple, target: int) -> list:
-    """On a travel day, each outfit and the same outfit with each sweater it may reach
-    as its mid layer, added under the coat or in place of the one it has. The search ranks for the
-    destination and calls the knit unneeded at 6-12C under a coat; on board the coat
-    comes off (Codex review, 2026-12-27). Kept only where the whole day still finds no
-    hard issue; the rank carried over is the outfit's own, a step at most off."""
-    cabin, full = judge[5], judge[3]
-    if cabin is None:
-        return outfits
-    knits = [i for i in reach if "mid" in (i.get("roles") or [i["category"]]) and not check.is_coat(i)]
-    out = list(outfits)
-    for o in outfits:
-        # A mid already worn may be the thin one: a warmer one in its place is offered
-        # too (Codex review, 2026-12-27: four light cardigans filled the shortlist).
-        for k in knits:
-            if k["id"] in o.picks.values():
-                continue
-            picks = {**o.picks, "mid": k["id"]}
-            # The search's own pairing rules too, under the relaxations it already
-            # needed: no knit over a polo where texture forbids it (Codex review).
-            fc = funnel.Ctx(full, target, frozenset(o.relaxed))
-            if funnel.clash(fc, picks) is None and not check.hard(check.issues(picks, full)):
-                out.append(dataclasses.replace(o, picks=picks))
-    return out
 
 
 def _searchable(items: list[dict], need: Need) -> list[dict]:

@@ -137,8 +137,10 @@ def _best(w: dict, items: list[dict], need: Need, ctx: tuple,
     seated = check.Day.of(_cabin_weather(w), pk._index([i for i in wd.by_item.values() if not check.is_coat(i)]), prefs)
     cab = funnel.search(funnel.Ctx(seated, min(need.level, 3), deadline=min(time.monotonic() + SEARCH_S, until)))
     coats = {o.picks.get("outer") for o in result.outfits if check.is_coat(wd.by_item.get(o.picks.get("outer")) or {})}
+    # A cardigan the cabin chose as its outer layer stays; an outfit without one gets
+    # each coat, and is offered as it is too (Codex review).
     dressed = [funnel.Outfit({**o.picks, "outer": k}, o.score, o.found, o.shape, o.relaxed) for o in cab.outfits
-               for k in coats or {None}]
+               for k in ({o.picks["outer"]} if o.picks.get("outer") else {*coats, None})]
     return list(result.outfits) + _cabin_layers([*result.outfits, *dressed], (day, on_board), min(need.level, 3))
 
 

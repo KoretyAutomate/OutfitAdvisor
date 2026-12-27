@@ -385,15 +385,37 @@ def test_the_sweater_changes_when_home_has_another():
     """One sweater packed for three cold mornings, another at home: the second comes
     along rather than the same sweater three days running (user, 2026-12-27)."""
     knit2 = g(120, "mid", "grey lambswool sweater", "sweater", 3)
-    closet = [OXFORD, BLUE, TEE, KNIT, knit2, COAT, CHINOS, SNEAK]
+    # Spare chinos and sneakers at home too: only the sweater should come (Codex review).
+    chinos2 = g(121, "bottoms", "khaki chinos", "chinos", 3)
+    sneak2 = g(122, "footwear", "navy leather sneakers", "sneakers", 2)
+    closet = [OXFORD, BLUE, TEE, KNIT, knit2, COAT, CHINOS, SNEAK, chinos2, sneak2]
     pack = pack_of(OXFORD, BLUE, TEE, KNIT, COAT, CHINOS, SNEAK)
+    before = {p["id"] for p in pack}
     mids = [d["picks"]["mid"] for d in plan(pack, [need(2, ""), need(2, ""), need(2, "")], closet=closet)]
     assert all(m for m in mids) and all(a != b for a, b in zip(mids, mids[1:], strict=False)), mids
-    assert any(p["id"] == knit2["id"] for p in pack), "the second sweater is packed"
+    assert [p["id"] for p in pack if p["id"] not in before] == [knit2["id"]], "the second sweater, and only it"
     # Only one owned: it is worn again, nothing is invented.
     alone = [OXFORD, BLUE, TEE, KNIT, COAT, CHINOS, SNEAK]
     mids = [d["picks"]["mid"] for d in plan(pack_of(*alone), [need(2, "")] * 3, closet=alone)]
     assert mids == [KNIT["id"]] * 3, mids
+
+
+def test_a_travel_morning_stays_warm_in_the_cabin_with_the_coat_off():
+    """A mild destination: at home a T-shirt and a light jacket do; in a cold cabin
+    with the jacket in the overhead bin they do not (user, 2026-12-27: "Airplanes are
+    usually cold")."""
+    jacket = g(130, "outer", "navy light jacket", "jacket", 3)
+    closet = [OXFORD, TEE, KNIT, COAT, CHINOS, SNEAK, jacket]
+    for lo, hi in ((10, 16), (18, 24)):
+        mild = [day("2027-03-01", lo, hi)]
+        fly = plan(pack_of(*closet), [need(2, "", ("travel",), True)], closet=closet, days=mild)[0]["picks"]
+        stay = plan(pack_of(*closet), [need(2, "")], closet=closet, days=mild)[0]["picks"]
+        assert fly["mid"] == KNIT["id"], (lo, fly)
+        assert stay["mid"] is None, (lo, stay)
+    # No sweater packed: one comes from home for the flight.
+    pack = pack_of(TEE, CHINOS, SNEAK, jacket)
+    plan(pack, [need(2, "", ("travel",), True)], closet=closet, days=[day("2027-03-01", 18, 24)])
+    assert any(p["id"] == KNIT["id"] and p["why"] == "for travel" for p in pack), pack
 
 
 def test_socks_are_never_the_shoes():

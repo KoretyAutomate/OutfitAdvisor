@@ -88,6 +88,9 @@ def day_needs(dates: list[str], occasions: list[dict], trip_type: str, styles: l
 
 
 CABIN_C = 20   # a plane or a long train's cabin, as the packing prompt has told the model since 2026-09-07
+# How the cabin feels after hours sitting still, the coat in the overhead bin: colder
+# than its air (user, 2026-12-27: "Airplanes are usually cold and need a solution").
+CABIN_FELT_C = 16
 
 
 def _weather(d: dict, travel: bool = False) -> dict:
@@ -129,26 +132,30 @@ def _best(w: dict, items: list[dict], need: Need, ctx: tuple,
 def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     """How an outfit falls short, worst first. `ctx`: (_at_level's ids, the garments
     by id, a wet morning with a dry pair owned, the day as check.Day sees it over the
-    whole wardrobe, yesterday's garments). What the morning goes out without (_bare); a hard issue (cold
-    included: funnel._evaluate's tier 2-3, rank[1], or check.issues over the whole
-    wardrobe); then, on a day with an event, how far it falls below the event's level
+    whole wardrobe, yesterday's garments, the cabin on a travel day). What the morning
+    goes out without (_bare); a hard issue (cold included: funnel._evaluate's tier
+    2-3, rank[1], or check.issues over the whole wardrobe); cold in the cabin with the
+    coat off; then, on a day with an event, how far it falls below the event's level
     (_below: how many, then by how much); then wet feet, judged against the WHOLE wardrobe — a search of the
     suitcase alone cannot see the boots at home and calls its mesh pair fine (Codex
     review, 2026-12-26); then the rest of the weather tier (out of season, no knit under
     the coat: rank[0], [3]) and the layers short of the day ([6])."""
-    at_level, by_id, dry_owned, full, yesterday = ctx
+    at_level, by_id, dry_owned, full, yesterday, cabin = ctx
     # The daily check against EVERYTHING they own: what a search of the suitcase calls an
     # unavoidable gap — no knit, summer legs, no snow boots — is a hard issue when home
     # has the answer (Codex review, 2026-12-26; the search's last resort even serves
     # summer legs as fine when the garments it was given have nothing warmer).
     hard = o.rank[0] >= 2 or o.rank[1] > 0 or bool(check.hard(check.issues(o.picks, full)))
     below, depth = _below(o.picks, need, at_level, by_id) if _event(need) else (0, 0)
+    # A travel morning is also worn in the cabin with the coat off: what is left must
+    # keep them warm there.
+    cold_seat = cabin is not None and bool(check.hard(check.issues({**o.picks, "outer": None}, cabin)))
     wet = dry_owned and garment.wets_through(by_id.get(o.picks.get("footwear")) or {})
     # Last: yesterday's shirt or sweater again. Not a fault of the morning — but where
     # home has another as good, a second sweater is worth the suitcase room (user,
     # 2026-12-27: "Why is the sweater the same for all of the days?").
     repeat = sum(o.picks.get(s) in yesterday for s in REPEATS)
-    return _bare(o.picks, by_id), hard, below, depth, wet, o.rank[0], o.rank[3], o.rank[6], repeat
+    return _bare(o.picks, by_id), hard, cold_seat, below, depth, wet, o.rank[0], o.rank[3], o.rank[6], repeat
 
 
 def _below(p: dict, need: Need, at_level: set, by_id: dict) -> tuple[int, int]:
@@ -227,12 +234,18 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     look = _look(need, gender, time.monotonic())
     full = check.Day.of(w, pk._index(wearable), pk.Prefs(rules=tuple(user_rules), look=look))
     yesterday = frozenset(i for i, n in ctx[2].items() if n == 1)
-    judge = ({i["id"] for i in top}, {i["id"]: i for i in wearable}, dry_owned, full, yesterday)
+    cabin = None if not need.travel else check.Day.of(
+        _weather({**w, "lo": CABIN_FELT_C, "hi": CABIN_FELT_C, "rain": 0, "isRain": False, "isSnow": False}),
+        pk._index(wearable), pk.Prefs(rules=tuple(user_rules), look=look))
+    judge = ({i["id"] for i in top}, {i["id"]: i for i in wearable}, dry_owned, full, yesterday, cabin)
+    # The suitcase; then it plus the shirts and sweaters at home, where a repeat is
+    # mended without bringing trousers and shoes along; then the whole closet.
     for pool in _distinct([top, wearable] if _event(need) else [top]):
         pool = _searchable(pool, need)
-        for whole in (False, True):
-            for o in _best(w, pool if whole else [i for i in pool if i["id"] in packed], need, ctx,
-                           packed if whole else frozenset()):
+        suitcase = [i for i in pool if i["id"] in packed]
+        tops = [i for i in pool if i["id"] in packed or i["category"] in REPEATS]
+        for reach, prefer in ((suitcase, frozenset()), (tops, packed), (pool, packed)):
+            for o in _best(w, reach, need, ctx, prefer):
                 if best is None or _short(o, need, judge) < _short(best, need, judge):
                     best = o
             if best is not None and not any(_short(best, need, judge)):

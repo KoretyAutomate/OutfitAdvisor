@@ -424,6 +424,27 @@ def test_a_travel_morning_stays_warm_in_the_cabin_with_the_coat_off():
     assert {p["id"] for p in pack} == before, [p["label"] for p in pack if p["id"] not in before]
 
 
+def test_a_cool_flight_gets_the_sweater_under_the_coat():
+    """6-12C on arrival: the search calls a T-shirt under the coat enough and never
+    offers the sweater; on board the coat comes off (Codex review, 2026-12-27)."""
+    d = plan(pack_of(TEE, KNIT, COAT, CHINOS, SNEAK), [need(2, "", ("travel",), True)],
+             closet=[TEE, KNIT, COAT, CHINOS, SNEAK], days=[day("2027-01-11", 6, 12)])[0]["picks"]
+    assert d["mid"] == KNIT["id"] and d["outer"] == COAT["id"], d
+
+
+def test_a_cardigan_worn_as_the_outer_layer_rotates_too():
+    """A cardigan worn as the outer layer three mornings running is a repeat; the
+    spare sweater at home comes along (Codex review, 2026-12-27)."""
+    cardi = g(123, "outer", "grey wool cardigan", "cardigan", 3, group="tops", roles=["mid", "outer"])
+    knit2 = g(120, "mid", "grey lambswool sweater", "sweater", 3)
+    closet = [OXFORD, BLUE, TEE, cardi, knit2, CHINOS, SNEAK]
+    pack = pack_of(OXFORD, BLUE, TEE, cardi, CHINOS, SNEAK)
+    days = [day(f"2027-04-1{k}", 10, 16) for k in range(3)]
+    p = plan(pack, [need(2, "")] * 3, closet=closet, days=days)
+    worn = [[d["picks"]["mid"], d["picks"]["outer"]] for d in p]
+    assert not all(cardi["id"] in w for w in worn), worn
+
+
 def test_a_rainy_flight_still_gets_the_dry_boots():
     """Rain at 0-4C on a travel day: waterproof boots too warm for the cabin are no
     reason to keep the mesh trainers (Codex review, 2026-12-27)."""

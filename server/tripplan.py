@@ -20,6 +20,7 @@ answer wins and its garments join the pack.
 
 PRIVACY: the phone sends a day's KIND only ("interview"), never an event's title.
 """
+import dataclasses
 import datetime as dt
 import math
 import time
@@ -161,7 +162,9 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     # Last: yesterday's shirt or sweater again. Not a fault of the morning — but where
     # home has another as good, a second sweater is worth the suitcase room (user,
     # 2026-12-27: "Why is the sweater the same for all of the days?").
-    repeat = sum(o.picks.get(s) in yesterday for s in REPEATS)
+    # A cardigan worn as the outer layer is knitwear seen all day, a coat is not (Codex review).
+    shown = [s for s in (*REPEATS, "outer") if s != "outer" or not coat]
+    repeat = sum(o.picks.get(s) in yesterday for s in shown)
     return _bare(o.picks, by_id), hard, below, depth, cold_seat, wet, o.rank[0], o.rank[3], o.rank[6], repeat
 
 
@@ -253,12 +256,35 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
         # By what it can be worn as: a cardigan filed as outer is still a mid (Codex review).
         tops = [i for i in pool if i["id"] in packed or set(i.get("roles") or [i["category"]]) & set(REPEATS)]
         for reach, prefer in ((suitcase, frozenset()), (tops, packed), (pool, packed)):
-            for o in _best(w, reach, need, ctx, prefer):
+            for o in _with_cabin_layer(_best(w, reach, need, ctx, prefer), reach, judge):
                 if best is None or _short(o, need, judge) < _short(best, need, judge):
                     best = o
             if best is not None and not any(_short(best, need, judge)):
                 return best
     return best
+
+
+def _with_cabin_layer(outfits: list, reach: list[dict], judge: tuple) -> list:
+    """On a travel day, each outfit and, where it has no mid layer, the same outfit with
+    each sweater it may reach added under the coat. The search ranks for the
+    destination and calls the knit unneeded at 6-12C under a coat; on board the coat
+    comes off (Codex review, 2026-12-27). Kept only where the whole day still finds no
+    hard issue; the rank carried over is the outfit's own, a step at most off."""
+    cabin, full = judge[5], judge[3]
+    if cabin is None:
+        return outfits
+    knits = [i for i in reach if "mid" in (i.get("roles") or [i["category"]]) and not check.is_coat(i)]
+    out = list(outfits)
+    for o in outfits:
+        if o.picks.get("mid"):
+            continue
+        for k in knits:
+            if k["id"] in o.picks.values():
+                continue
+            picks = {**o.picks, "mid": k["id"]}
+            if not check.hard(check.issues(picks, full)):
+                out.append(dataclasses.replace(o, picks=picks))
+    return out
 
 
 def _searchable(items: list[dict], need: Need) -> list[dict]:

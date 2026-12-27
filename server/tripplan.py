@@ -385,25 +385,26 @@ def dress_mornings(days: list[dict], needs: list[Need], items: list[dict], pack:
     short = bool(rest) and 0 < rest[0] <= min(len(days), len(needs))
     wearable = [i for i in items if i.get("type") not in NON_SLOT_TYPES]
     by_id = {i["id"]: i for i in wearable}
-    coat, first, k = None, None, -1
+    coat, ready = None, {}
     if short and needs:
         k = max(range(min(len(days), len(needs))), key=lambda n: (needs[n].level, -days[n]["lo"]))
         first = _dress(_weather(days[k], needs[k].travel), wearable, {p["id"] for p in pack}, needs[k],
                        (user_rules, gender, {}, until))
-        coat = _trip_coat(days, needs, wearable, {p["id"] for p in pack}, (who, until, _coat_of(first, by_id)))
+        coat, ready = _trip_coat(days, needs, wearable, {p["id"] for p in pack}, (who, until, _coat_of(first, by_id)))
+        # No trial finished, or one coat owned: the morning already dressed still stands.
+        if not ready and first is not None and coat in (None, _coat_of(first, by_id)):
+            ready = {k: first}
     ago: dict[str, int] = {}
     out = []
     for n, (d, need) in enumerate(zip(days, needs, strict=False)):
         w = _weather(d, need.travel)
         packed = {p["id"] for p in pack}
         ctx = (user_rules, gender, ago, until)
-        # Out of time, the morning that chose the coat is still worn (Codex review).
-        mine = _dress(w, _one_coat(wearable, coat), packed, need, ctx) or (first if n == k else None)
+        # Out of time, a morning the coat's own trial dressed is still worn (Codex review).
+        mine = _dress(w, _one_coat(wearable, coat), packed, need, ctx) or ready.get(n)
         if mine is None:
             log.info("trip plan: nothing dresses a morning")
             continue
-        if short and coat is None:
-            coat = _coat_of(mine, by_id)
         why = "for " + " and ".join(need.why) if need.why else "to complete a planned morning"
         for iid in dict.fromkeys(v for v in mine.picks.values() if v):
             if iid not in packed and iid in by_id:
@@ -439,31 +440,37 @@ def mornings(days: list[dict], needs: list[Need], items: list[dict], pack: list[
     return plan, text
 
 
-def _trip_coat(days: list[dict], needs: list[Need], wearable: list[dict], packed: set, ctx: tuple) -> str | None:
+def _trip_coat(days: list[dict], needs: list[Need], wearable: list[dict], packed: set, ctx: tuple) -> tuple:
     """The one coat for the trip: each coat owned (MAX_COATS at most, the favourite
     first) worn on every planned morning, and the one leaving the fewest hard issues —
     judged over the whole wardrobe — wins; a tie goes to the favourite, the coat the
     most demanding morning chose. A snowy second day needs the waterproof coat the dry
-    first would not have picked (Codex review, 2026-12-27)."""
+    first would not have picked (Codex review, 2026-12-27). Returns the coat and the
+    mornings its trial dressed, by index — or None when no trial finished in time,
+    and the suitcase is then left as it is."""
     who, until, favourite = ctx
     user_rules, gender = who[0], who[1]
     owned = [i["id"] for i in wearable if check.is_coat(i)]
     if len(owned) < 2:
-        return favourite
+        return favourite, {}
     cands = ([favourite] if favourite else []) + [c for c in owned if c != favourite]
 
-    def cost(c: str) -> int:
-        n = 0
-        for d, need in zip(days, needs, strict=False):
+    def trial(c: str) -> tuple[int, dict] | None:
+        n, outs = 0, {}
+        for k, (d, need) in enumerate(zip(days, needs, strict=False)):
             w = _weather(d, need.travel)
             o = _dress(w, _one_coat(wearable, c), packed, need, (user_rules, gender, {}, until))
             if o is None:
-                return 99
+                return None
             full = check.Day.of(w, pk._index(wearable), pk.Prefs(rules=tuple(user_rules),
                                                                  look=_look(need, gender, time.monotonic())))
-            n += len(check.hard(check.issues(o.picks, full))) + (o.picks.get("outer") != c)
-        return n
-    return min(cands[:MAX_COATS], key=cost)
+            n, outs[k] = n + len(check.hard(check.issues(o.picks, full))) + (o.picks.get("outer") != c), o
+        return n, outs
+    done = [(r[0], i, c, r[1]) for i, c in enumerate(cands[:MAX_COATS]) if (r := trial(c)) is not None]
+    if not done:
+        return None, {}
+    _, _, coat, outs = min(done, key=lambda r: (r[0], r[1]))
+    return coat, outs
 
 
 def _coat_of(o: "funnel.Outfit | None", by_id: dict) -> str | None:

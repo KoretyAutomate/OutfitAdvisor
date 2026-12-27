@@ -71,10 +71,10 @@ def test_the_packing_request_carries_the_trip_length_to_the_one_coat_rule(monkey
     assert d["packing_text"].startswith("• One coat for this trip:"), d["packing_text"]
 
 
-def test_out_of_time_the_coat_choosing_morning_is_kept(monkeypatch):
+def test_out_of_time_the_morning_already_dressed_is_kept(monkeypatch):
     """Only the first search finishes: the interview morning it dressed is still
-    planned, its unpacked coat is packed, and only then is the puffer taken out
-    (Codex review, 2026-12-27)."""
+    planned, and with no coat trial finished no coat is taken off the list (Codex
+    review, 2026-12-27)."""
     real, calls = tripplan._dress, []
 
     def once(*a, **k):
@@ -84,8 +84,8 @@ def test_out_of_time_the_coat_choosing_morning_is_kept(monkeypatch):
     pack = pack_of(OXFORD, BLUE, KNIT, BLAZER, PUFFER, WOOL, DERBY)
     out = tripplan.dress_mornings(DAYS, NEEDS, CLOSET, pack, ([], "man", 3))
     assert [d["for"] for d in out] == [["an interview"]], out
-    by_id = {i["id"]: i for i in CLOSET}
-    assert [p["id"] for p in pack if check.is_coat(by_id[p["id"]])] == [out[0]["picks"]["outer"]], pack
+    ids = {p["id"] for p in pack}
+    assert PUFFER["id"] in ids and out[0]["picks"]["outer"] in ids, pack
 
 
 def test_the_packed_coat_stays_when_the_chosen_one_never_reaches_the_suitcase(monkeypatch):
@@ -118,3 +118,27 @@ def test_the_one_coat_suits_every_planned_morning():
     out = tripplan.dress_mornings(days, [need(3, "office"), need(3, "office")], closet, pack, ([], "man", 2))
     assert {d["picks"]["outer"] for d in out} == {parka["id"]}, [d["picks"]["outer"] for d in out]
     assert COAT["id"] not in {p["id"] for p in pack}
+
+
+def test_a_fallback_morning_wears_the_chosen_coat(monkeypatch):
+    """The coat trials finish, then time runs out: the mornings served are the winning
+    coat's own, so none wears a coat taken off the list (Codex review, 2026-12-27)."""
+    real, calls = tripplan._dress, []
+    trials = 1 + 2 * len(NEEDS)      # the favourite's morning, then each coat on each morning
+
+    def then_out(*a, **k):
+        calls.append(1)
+        return real(*a, **k) if len(calls) <= trials else None
+    monkeypatch.setattr(tripplan, "_dress", then_out)
+    pack = pack_of(*CLOSET)
+    out = tripplan.dress_mornings(DAYS, NEEDS, CLOSET, pack, ([], "man", 3))
+    ids = {p["id"] for p in pack}
+    assert out and all(d["picks"]["outer"] in ids for d in out if d["picks"]["outer"]), (out, ids)
+    assert len(coats(out)) == 1
+
+
+def test_no_coat_trial_in_time_leaves_the_suitcase_alone(monkeypatch):
+    monkeypatch.setattr(tripplan, "_dress", lambda *a, **k: None)
+    pack = pack_of(*CLOSET)
+    assert tripplan.dress_mornings(DAYS, NEEDS, CLOSET, pack, ([], "man", 3)) == []
+    assert {COAT["id"], PUFFER["id"]} <= {p["id"] for p in pack}

@@ -150,7 +150,7 @@ def test_a_cardigan_the_cabin_chose_is_not_swapped_for_a_jacket():
 
 def test_an_outer_only_cardigan_rotates_without_trousers_and_shoes():
     """Two cardigans that can only be worn as the outer layer: the second comes along
-    for variety, the spare chinos and sneakers stay home (Codex review, 2026-12-27)."""
+    for variety, the spare sneakers stay home (Codex review, 2026-12-27)."""
     c1 = g(196, "outer", "grey wool cardigan", "cardigan", 3, group="tops", roles=["outer"])
     c2 = g(197, "outer", "navy wool cardigan", "cardigan", 3, group="tops", roles=["outer"])
     chinos2 = g(121, "bottoms", "khaki chinos", "chinos", 3)
@@ -160,7 +160,7 @@ def test_an_outer_only_cardigan_rotates_without_trousers_and_shoes():
     before = {p["id"] for p in pack}
     plan(pack, [need(2, "")] * 3, closet=closet, days=[day(f"2027-04-1{k}", 10, 16) for k in range(3)])
     added = [p["id"] for p in pack if p["id"] not in before]
-    assert chinos2["id"] not in added and sneak2["id"] not in added, added
+    assert sneak2["id"] not in added and c2["id"] in added, added
 
 
 def test_a_hot_arrival_keeps_the_outer_cardigan_for_the_cabin():

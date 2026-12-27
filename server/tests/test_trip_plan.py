@@ -137,8 +137,11 @@ def test_every_morning_is_whole_and_from_the_suitcase_when_it_can_be():
     ids = {x["id"] for x in pack_of(OXFORD, BLUE, KNIT, COAT, CHINOS, SNEAK)}
     for d in p:
         assert d["picks"]["base"] and d["picks"]["bottoms"] and d["picks"]["footwear"], d
-        assert {i for i in d["picks"].values() if i} <= ids, "nothing fetched while the suitcase has it"
-    assert len(pack) == 6, "nothing added"
+        assert {i for s, i in d["picks"].items() if i and s != "bottoms"} <= ids, "nothing fetched but trousers"
+    # One pair packed: a second from home, so the trousers change (user, 2026-12-27).
+    legs = [d["picks"]["bottoms"] for d in p]
+    assert all(a != b for a, b in zip(legs, legs[1:], strict=False)), legs
+    assert len(pack) == 7, "the second pair of trousers only"
 
 
 def test_an_interview_gets_the_blazer_trousers_and_shoes_at_its_level():
@@ -370,15 +373,19 @@ def test_the_sweater_changes_when_home_has_another():
     """One sweater packed for three cold mornings, another at home: the second comes
     along rather than the same sweater three days running (user, 2026-12-27)."""
     knit2 = g(120, "mid", "grey lambswool sweater", "sweater", 3)
-    # Spare chinos and sneakers at home too: only the sweater should come (Codex review).
+    # Spare chinos and sneakers at home too: the sweater and the trousers come, not the
+    # shoes (Codex review; user, 2026-12-27: "One pants is also an issue").
     chinos2 = g(121, "bottoms", "khaki chinos", "chinos", 3)
     sneak2 = g(122, "footwear", "navy leather sneakers", "sneakers", 2)
     closet = [OXFORD, BLUE, TEE, KNIT, knit2, COAT, CHINOS, SNEAK, chinos2, sneak2]
     pack = pack_of(OXFORD, BLUE, TEE, KNIT, COAT, CHINOS, SNEAK)
     before = {p["id"] for p in pack}
-    mids = [d["picks"]["mid"] for d in plan(pack, [need(2, ""), need(2, ""), need(2, "")], closet=closet)]
-    assert all(m for m in mids) and all(a != b for a, b in zip(mids, mids[1:], strict=False)), mids
-    assert [p["id"] for p in pack if p["id"] not in before] == [knit2["id"]], "the second sweater, and only it"
+    p = plan(pack, [need(2, ""), need(2, ""), need(2, "")], closet=closet)
+    for slot in ("mid", "bottoms"):
+        seq = [d["picks"][slot] for d in p]
+        assert all(seq) and all(a != b for a, b in zip(seq, seq[1:], strict=False)), (slot, seq)
+    added = {p["id"] for p in pack if p["id"] not in before}
+    assert added == {knit2["id"], chinos2["id"]}, "the second sweater and trousers, not the shoes"
     # Only one owned: it is worn again, nothing is invented.
     alone = [OXFORD, BLUE, TEE, KNIT, COAT, CHINOS, SNEAK]
     mids = [d["picks"]["mid"] for d in plan(pack_of(*alone), [need(2, "")] * 3, closet=alone)]
@@ -400,7 +407,7 @@ def test_a_cardigan_worn_as_the_outer_layer_rotates_too():
 
 def test_a_sweater_filed_as_outer_still_rotates_alone():
     """A spare cardigan filed under outer but worn as a mid: it is found in the
-    tops-only search, so no trousers or shoes come with it (Codex review)."""
+    tops-only search, so no shoes come with it (Codex review); the trousers rotate."""
     cardi = g(123, "outer", "grey wool cardigan", "cardigan", 3, group="tops", roles=["mid", "outer"])
     chinos2 = g(121, "bottoms", "khaki chinos", "chinos", 3)
     sneak2 = g(122, "footwear", "navy leather sneakers", "sneakers", 2)
@@ -409,7 +416,7 @@ def test_a_sweater_filed_as_outer_still_rotates_alone():
     before = {p["id"] for p in pack}
     plan(pack, [need(2, "")] * 3, closet=closet)
     added = [p["id"] for p in pack if p["id"] not in before]
-    assert chinos2["id"] not in added and sneak2["id"] not in added, added
+    assert sneak2["id"] not in added and cardi["id"] in added, added
 
 
 def test_socks_are_never_the_shoes():
@@ -502,3 +509,24 @@ def test_an_interview_wears_boots_and_no_polo_where_smarter_ones_are_owned():
     for packed in (closet, [polo, knit, duffle, cargo, sneak]):
         p = plan(pack_of(*packed), interview, closet=closet, days=[day("2026-12-29", 2, 8)])[0]["picks"]
         assert p["base"] != polo["id"] and p["footwear"] == chukka["id"], p
+
+
+def test_a_rainy_interview_keeps_the_dry_sneakers_over_suede_boots():
+    """Smarter only if it keeps the rain out (Codex review, 2026-12-27)."""
+    sneak = g(135, "footwear", "white leather sneakers", "sneakers", 2)
+    suede = g(136, "footwear", "black suede chukka boots", "boots", 3)
+    closet = [OXFORD, BLUE, KNIT, BLAZER, COAT, WOOL, sneak, suede]
+    wet = [day("2027-02-01", 8, 12, rain=90, code=63)]
+    p = plan(pack_of(*closet), [need(4, "office", ("an interview",))], closet=closet, days=wet)[0]["picks"]
+    assert p["footwear"] == sneak["id"], p
+
+
+def test_a_travel_day_wears_a_tee_not_the_button_up():
+    """A day of travel alone is relaxed (user, 2026-12-27: "Transit day doesn't need to
+    be formal, can be relaxed"); with only button-ups owned, one is still worn."""
+    closet = [OXFORD, BLUE, TEE, KNIT, COAT, CHINOS, SNEAK]
+    trip = [need(2, "", ("travel",), True)] * 2
+    bases = [d["picks"]["base"] for d in plan(pack_of(*closet), trip, closet=closet)]
+    assert TEE["id"] in bases and OXFORD["id"] not in bases and BLUE["id"] not in bases, bases
+    shirts = [OXFORD, KNIT, COAT, CHINOS, SNEAK]
+    assert plan(pack_of(*shirts), trip[:1], closet=shirts)[0]["picks"]["base"] == OXFORD["id"]

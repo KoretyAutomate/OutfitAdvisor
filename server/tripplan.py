@@ -52,12 +52,17 @@ KINDS = {
 TRAVEL = (2, "", "travel")
 TAILORED = frozenset({"blazer"})   # vocab's "Blazer / suit jacket": what an interview wears
 TOPS = ("inner", "base", "mid")   # what the cabin search decides on a travel morning
-REPEATS = ("base", "mid")   # the shown tops a morning should not repeat from the day before
+# What a morning should not repeat from the day before: the shown tops, and the
+# trousers (user, 2026-12-27: "One pants is also an issue").
+REPEATS = ("base", "mid", "bottoms")
 # At an interview's level, the kinds a level ties with smarter ones (garment.TYPE_LEVEL
 # calls a polo a 3 like a button-up, leather sneakers a 3 like chukkas): left out where
 # the same slot has another (user, 2026-12-27: an interview in a polo and sneakers, the
 # button-up and the boots packed).
 CASUAL_KINDS = {"base": frozenset({"polo", "t_shirt", "tank"}), "footwear": frozenset({"sneakers"})}
+# A day of travel alone is relaxed (user, 2026-12-27: "Transit day doesn't need to be
+# formal"): the button-up makes way for a tee or a polo where one is owned.
+DRESSY_KINDS = {"base": frozenset({"shirt", "blouse"})}
 
 
 @dataclass(frozen=True)
@@ -301,7 +306,7 @@ def _event(need: Need) -> bool:
     return bool(need.why) or need.occasion == "office"
 
 
-def _at_level(items: list[dict], need: Need) -> list[dict]:
+def _at_level(items: list[dict], need: Need, wet: bool = False) -> list[dict]:
     """On a day held to a level, each visible ROLE keeps only the garments at the
     event's level (funnel.band at its narrowest) where any can play it, else those a
     step below, else all of them — the daily search puts a knit under the coat before
@@ -309,6 +314,8 @@ def _at_level(items: list[dict], need: Need) -> list[dict]:
     filing: a blazer filed as outerwear is still the mid layer over a shirt (Codex
     review, 2026-12-26). A garment keeps the roles it qualifies for and is dropped when
     none is left; no shirt is a 4, so the shirts stay. Elsewhere, everything."""
+    if need.why == (TRAVEL[2],):
+        return _make_way(items, DRESSY_KINDS, lambda i: True)
     if not _event(need):
         return items
 
@@ -327,21 +334,32 @@ def _at_level(items: list[dict], need: Need) -> list[dict]:
         if ok:
             out.append(i if ok == roles(i) else {**i, "roles": ok, "category": i["category"] if i["category"] in ok
                                                  else ok[0]})
-    return _smartest(out, roles) if need.level >= 4 else out
+    # On a wet day only shoes that keep the rain out are smarter than dry sneakers
+    # (Codex review, 2026-12-27: suede chukkas into the rain).
+    return _make_way(out, CASUAL_KINDS, lambda i: not (wet and garment.wets_through(i)), up=True) if need.level >= 4 \
+        else out
 
 
-def _smartest(items: list[dict], roles) -> list[dict]:
-    """CASUAL_KINDS out of their slot where another garment as high a level can play
-    it: sandals are no reason to leave the sneakers home."""
+def _roles(i: dict) -> list[str]:
+    return list(i.get("roles") or [i["category"]])
+
+
+def _make_way(items: list[dict], kinds: dict, fit, up: bool = False) -> list[dict]:
+    """`kinds` out of their slot where another garment of the day (`fit`) can play it,
+    at least as high a level when the slot is being dressed up: sandals are no reason
+    to leave the sneakers home."""
     out = items
-    for role, casual in CASUAL_KINDS.items():
-        top = max((garment.level(i) for i in out if role in roles(i) and i.get("type") not in casual), default=0)
+    for role, gone in kinds.items():
+        others = [garment.level(i) for i in out if role in _roles(i) and i.get("type") not in gone and fit(i)]
+        if not others:
+            continue
+        top = max(others) if up else 99
         kept = []
         for i in out:
-            ok = [r for r in roles(i) if r != role or i.get("type") not in casual or garment.level(i) > top]
+            ok = [r for r in _roles(i) if r != role or i.get("type") not in gone or garment.level(i) > top]
             if ok:
-                kept.append(i if ok == roles(i) else {**i, "roles": ok, "category": i["category"]
-                                                      if i["category"] in ok else ok[0]})
+                kept.append(i if ok == _roles(i) else {**i, "roles": ok, "category": i["category"]
+                                                       if i["category"] in ok else ok[0]})
         out = kept
     return out
 
@@ -351,7 +369,7 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     (_short) and only if it does strictly better — never for taste alone, or a second
     coat goes "for travel". On an event day, both at the event's level first."""
     best = None
-    top = _at_level(wearable, need)
+    top = _at_level(wearable, need, garment.wet(w))
     dry_owned = garment.wet(w) and any(i["category"] == "footwear" and not garment.wets_through(i) for i in wearable)
     user_rules, gender = ctx[0], ctx[1]
     look = _look(need, gender, time.monotonic())

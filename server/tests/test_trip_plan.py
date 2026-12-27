@@ -430,6 +430,11 @@ def test_a_cool_flight_gets_the_sweater_under_the_coat():
     d = plan(pack_of(TEE, KNIT, COAT, CHINOS, SNEAK), [need(2, "", ("travel",), True)],
              closet=[TEE, KNIT, COAT, CHINOS, SNEAK], days=[day("2027-01-11", 6, 12)])[0]["picks"]
     assert d["mid"] == KNIT["id"] and d["outer"] == COAT["id"], d
+    # The added sweater keeps the search's pairing rules: never over a polo (Codex review).
+    polo = g(140, "base", "navy pique polo", "polo", 2)
+    d = plan(pack_of(polo, KNIT, COAT, CHINOS, SNEAK), [need(2, "", ("travel",), True)],
+             closet=[polo, TEE, KNIT, COAT, CHINOS, SNEAK], days=[day("2027-01-11", 6, 12)])[0]["picks"]
+    assert not (d["base"] == polo["id"] and d["mid"] == KNIT["id"]), d
 
 
 def test_a_cardigan_worn_as_the_outer_layer_rotates_too():

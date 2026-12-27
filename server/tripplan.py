@@ -256,7 +256,7 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
         # By what it can be worn as: a cardigan filed as outer is still a mid (Codex review).
         tops = [i for i in pool if i["id"] in packed or set(i.get("roles") or [i["category"]]) & set(REPEATS)]
         for reach, prefer in ((suitcase, frozenset()), (tops, packed), (pool, packed)):
-            for o in _with_cabin_layer(_best(w, reach, need, ctx, prefer), reach, judge):
+            for o in _with_cabin_layer(_best(w, reach, need, ctx, prefer), reach, judge, min(need.level, 3)):
                 if best is None or _short(o, need, judge) < _short(best, need, judge):
                     best = o
             if best is not None and not any(_short(best, need, judge)):
@@ -264,7 +264,7 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     return best
 
 
-def _with_cabin_layer(outfits: list, reach: list[dict], judge: tuple) -> list:
+def _with_cabin_layer(outfits: list, reach: list[dict], judge: tuple, target: int) -> list:
     """On a travel day, each outfit and, where it has no mid layer, the same outfit with
     each sweater it may reach added under the coat. The search ranks for the
     destination and calls the knit unneeded at 6-12C under a coat; on board the coat
@@ -282,7 +282,10 @@ def _with_cabin_layer(outfits: list, reach: list[dict], judge: tuple) -> list:
             if k["id"] in o.picks.values():
                 continue
             picks = {**o.picks, "mid": k["id"]}
-            if not check.hard(check.issues(picks, full)):
+            # The search's own pairing rules too, under the relaxations it already
+            # needed: no knit over a polo where texture forbids it (Codex review).
+            fc = funnel.Ctx(full, target, frozenset(o.relaxed))
+            if funnel.clash(fc, picks) is None and not check.hard(check.issues(picks, full)):
                 out.append(dataclasses.replace(o, picks=picks))
     return out
 

@@ -142,3 +142,16 @@ def test_no_coat_trial_in_time_leaves_the_suitcase_alone(monkeypatch):
     pack = pack_of(*CLOSET)
     assert tripplan.dress_mornings(DAYS, NEEDS, CLOSET, pack, ([], "man", 3)) == []
     assert {COAT["id"], PUFFER["id"]} <= {p["id"] for p in pack}
+
+
+def test_a_cold_day_keeps_the_overcoat_a_mild_office_day_would_not_choose():
+    """0-6C casual, then 10-16C office: the light jacket suits the second day only,
+    the overcoat both; leaving a coat off a mild day is no fault (Codex review)."""
+    from test_trip_plan import day
+    jacket = g(214, "outer", "navy light jacket", "jacket", 3)
+    closet = [OXFORD, BLUE, TEE, KNIT, COAT, jacket, CHINOS, SNEAK, DERBY]
+    days = [day("2027-03-01", 0, 6), day("2027-03-02", 10, 16)]
+    pack = pack_of(*closet)
+    out = tripplan.dress_mornings(days, [need(2, ""), need(3, "office")], closet, pack, ([], "man", 2))
+    assert out[0]["picks"]["outer"] == COAT["id"], out[0]["picks"]
+    assert jacket["id"] not in {p["id"] for p in pack}

@@ -464,7 +464,8 @@ def _trip_coat(days: list[dict], needs: list[Need], wearable: list[dict], packed
                 return None
             full = check.Day.of(w, pk._index(wearable), pk.Prefs(rules=tuple(user_rules),
                                                                  look=_look(need, gender, time.monotonic())))
-            n, outs[k] = n + len(check.hard(check.issues(o.picks, full))) + (o.picks.get("outer") != c), o
+            # Hard issues only: a coat left off on a mild morning is no fault (Codex review).
+            n, outs[k] = n + len(check.hard(check.issues(o.picks, full))), o
         return n, outs
     done = [(r[0], i, c, r[1]) for i, c in enumerate(cands[:MAX_COATS]) if (r := trial(c)) is not None]
     if not done:

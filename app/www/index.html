@@ -202,6 +202,20 @@
   .folderHead .tw{color:var(--muted);width:12px}
   .folderHead .fcount{margin-left:auto;color:var(--muted);font-size:.74rem;font-variant-numeric:tabular-nums}
   .folder .grid{margin-top:8px}
+  /* The trip card's suitcase: the closet's tiles, smaller — an overview, not the closet. */
+  /* Its groups flow side by side, each its name over its tiles, so a ten-piece suitcase is
+     two or three rows and not a screen per layer. */
+  .tripPacked{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px}
+  .tripPacked .pkGroup{min-width:0}
+  .tripPacked .subHead{margin:0 0 4px}
+  .tripPacked .grid{display:flex;gap:6px;margin-top:0;flex-wrap:wrap}
+  .tripPacked .item{width:62px}
+  .tripPacked .item .nm{font-size:.58rem;padding:3px 4px}
+  .tripPacked .item .cnt,.tripPacked .item .dirty{font-size:.55rem;padding:0 4px}
+  /* Two badges don't fit side by side on a tile this narrow: the laundry one goes under
+     the count, so "drying" never covers how many are clean (Codex review). */
+  .tripPacked .item .cnt{top:3px;right:3px}
+  .tripPacked .item .dirty{top:auto;left:3px;bottom:22px}
   /* Second level inside a folder — "Tops ▸ Polo shirt" (2026-08-20). */
   .subHead{display:flex;align-items:baseline;gap:7px;margin:10px 0 0;padding-left:2px}
   /* The seasonal closet: still there and tappable, just out of the way. */
@@ -2000,7 +2014,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.69";
+const WEB_BUILD="1.70";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -2967,6 +2981,9 @@ function byKind(items){
   return order.map(t=>[t,items.filter(i=>kind(i)===t)]).filter(([,m])=>m.length);
 }
 async function renderCloset(){
+  // The trip card shows the suitcase's tiles from the same closet and wear log: whatever
+  // redraws the closet (a save, a wear from the notification, a resume) redraws it too.
+  renderTrips();
   const g=$("closetGrid");
   const info=$("closetInfo");
   if(!closet.length){ g.innerHTML=""; info.style.display="none"; return; }
@@ -4973,6 +4990,33 @@ const fmtRange=(s,e)=>{
   const o={month:"short",day:"numeric"};
   return `${a.toLocaleDateString(undefined,o)} – ${b.toLocaleDateString(undefined,o)}`;
 };
+/* What is in the suitcase, at a glance (user, 2026-12-28: "show what's packed in an
+   overview style like we have in closet"): the closet's tiles, in its folders' order and
+   names, the packed count on each. On the trip, the count is what is still clean — the
+   number the daily advice dresses from (closetPayload) — and a worn one says "wash". */
+function packedOverview(trip,away){
+  const groups=new Map();
+  for(const p of trip.packed){
+    const it=closet.find(i=>i.id===p.id); if(!it) continue;    // since removed from the closet
+    if(!groups.has(it.category)) groups.set(it.category,[]);
+    groups.get(it.category).push([it,Math.max(1,Math.min(p.qty||1,it.count))]);
+  }
+  const parts=CATS.filter(c=>groups.has(c)).map(c=>{
+    const tiles=groups.get(c).map(([it,qty])=>{
+      const a=away?Math.max(0,qty-activeWears(it.id)):qty;
+      // As the closet says it: washed and not yet dry is "drying", not "wash" (Codex review).
+      return `<div class="item${a===0?" out":""}" data-pk="${esc(it.id)}">
+        <div class="ph">${CAT_ICON[it.category]||GARMENT.tee}</div>
+        ${qty>1||a<qty?`<span class="cnt">${a}/${qty}</span>`:""}
+        ${a<qty?(dryingWears(it.id)?`<span class="dirty" title="washed — drying">drying</span>`
+          :`<span class="dirty" title="worn on this trip">wash</span>`):""}
+        <div class="nm">${esc(it.label)}</div></div>`;
+    }).join("");
+    return `<div class="pkGroup"><div class="subHead"><span class="st">${esc(LABELS[c]||c)}</span><span class="sc">${groups.get(c).length}</span></div>
+      <div class="grid">${tiles}</div></div>`;
+  });
+  return parts.length?`<div class="tripPacked">${parts.join("")}</div>`:"";
+}
 function renderTrips(){
   const tl=$("tripList"), cl=$("candList"), info=$("tripInfo");
   const t=todayISO();
@@ -5012,8 +5056,16 @@ function renderTrips(){
                   `<span class="chip">tap for your packing list</span>`}
         <button class="ghost" data-edit="${esc(x.id)}" style="margin-left:auto;padding:5px 10px;font-size:.72rem">Edit</button>
       </div>
+      ${packed?packedOverview(x,away):""}
     </div>`;
   }).join("");
+  // The photos arrive after the markup, as the packing sheet's mornings do.
+  tl.querySelectorAll(".tripPacked .item[data-pk]").forEach(t=>{
+    photoLoad(t.dataset.pk).then(src=>{
+      if(!src) return;
+      const ph=t.querySelector(".ph"); if(ph) ph.outerHTML=`<img src="${src}" alt="">`;
+    }).catch(()=>{});
+  });
 
   // A trip removed without explanation is its own bug report, so say what went.
   const sn=$("staleNote");

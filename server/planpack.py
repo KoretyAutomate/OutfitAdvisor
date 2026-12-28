@@ -16,9 +16,11 @@ from vocab import NON_SLOT_TYPES
 SHOWN = frozenset({"base", "mid", "outer", "bottoms", "footwear"})   # what a morning's picture shows
 
 
-def covers(plan: list[dict], n_days: int) -> bool:
-    """Every day of the trip planned: then nothing outside the pictures needs a visible garment."""
-    return 0 < n_days <= len(plan)
+def covers(plan: list[dict], n_days: int, mode: str) -> bool:
+    """Every day of the trip planned from a forecast: then nothing outside the pictures needs a
+    visible garment. Past the forecast's reach the mornings are dressed for average days while
+    the list packs for the years' extremes (packing.trip_range), so it stays (Codex review)."""
+    return mode == "forecast" and 0 < n_days <= len(plan)
 
 
 def _why(days: list[dict]) -> str:

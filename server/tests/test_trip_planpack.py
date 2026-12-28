@@ -60,17 +60,19 @@ def test_underwear_socks_and_accessories_stay_as_the_list_has_them():
     assert "Left at home" not in text, text
 
 
-def test_only_a_trip_planned_whole_is_matched():
-    assert planpack.covers(PLAN, 2) and planpack.covers(PLAN, 1)
-    assert not planpack.covers(PLAN, 3), "a day without a picture still needs its clothes"
-    assert not planpack.covers([], 0) and not planpack.covers([], 2)
+def test_only_a_trip_planned_whole_from_a_forecast_is_matched():
+    assert planpack.covers(PLAN, 2, "forecast") and planpack.covers(PLAN, 1, "forecast")
+    assert not planpack.covers(PLAN, 3, "forecast"), "a day without a picture still needs its clothes"
+    assert not planpack.covers([], 0, "forecast") and not planpack.covers([], 2, "forecast")
+    # Typical weather: the mornings are average days, the list packs for the extremes (Codex review).
+    assert not planpack.covers(PLAN, 2, "normals")
 
 
 def test_mornings_leave_a_longer_trips_list_alone():
     pack = pack_of(*CLOSET)
     from test_trip_coat import NEEDS
     from test_trip_plan import DAYS
-    plan, _ = tripplan.mornings(DAYS, NEEDS, CLOSET, pack, ([], "man", 5), (float("inf"), "t"))
+    plan, _ = tripplan.mornings(DAYS, NEEDS, CLOSET, pack, ([], "man", 5), (float("inf"), "t", "forecast"))
     assert len(plan) == 3 and {p["id"] for p in pack} >= {i["id"] for i in CLOSET if i["category"] == "base"}
 
 
@@ -92,3 +94,25 @@ def test_through_packing_every_shown_garment_is_pictured_and_every_picture_packe
     assert socks["id"] in {p["id"] for p in d["pack"]}, "socks are never pictured, and still pack"
     assert "• Packed to match the 3 mornings pictured." in d["packing_text"], d["packing_text"]
     assert "All of it" not in d["packing_text"] and "Added from your closet" not in d["packing_text"]
+
+
+def test_through_packing_a_typical_weather_trip_keeps_its_list(monkeypatch):
+    """Past the forecast's reach the mornings are average days; the extremes' coat stays (Codex review)."""
+    import app as srv
+    client = api.__wrapped__(monkeypatch)
+    forecast = srv.weather.forecast_range
+
+    async def normals(*a, **k):
+        w = await forecast(*a, **k)
+        return {**w, "summary": {**w["summary"], "mode": "normals", "yearsUsed": 10}}
+    monkeypatch.setattr(srv.weather, "forecast_range", normals)
+
+    async def pack_everything(messages, max_tokens, timeout=45, **kw):
+        ids = [{"id": f"p{k + 1}", "qty": 1, "why": "x"} for k in range(len(CLOSET))]
+        return json.dumps({"pack": ids, "gaps": [], "bullets": ["All of it"], "tip": "x"})
+    monkeypatch.setattr(llm, "_chat", pack_everything)
+    d = client.post("/packing", json=_body()).json()
+    assert len(d["plan"]) == 3 and d["forecast"]["summary"]["mode"] == "normals"
+    pictured = {v for x in d["plan"] for v in x["picks"].values() if v}
+    assert {p["id"] for p in d["pack"]} - pictured, "garments no morning wears stay on a normals list"
+    assert "mornings pictured" not in d["packing_text"] and "All of it" in d["packing_text"]

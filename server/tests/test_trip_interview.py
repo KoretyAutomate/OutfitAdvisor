@@ -1,7 +1,7 @@
 """An interview is the office day made as smart as it can be, no layer added (user,
 2026-12-27: "just simply take office outfit but make it as smart as possible as a
 rule"). Fictional closet only."""
-from test_trip_plan import BLAZER, CHINOS, COAT, DAYS, DERBY, KNIT, OXFORD, SNEAK, WOOL, day, g, need, pack_of, plan
+from test_trip_plan import BLAZER, CHINOS, COAT, DAYS, DERBY, KNIT, OXFORD, SNEAK, TEE, WOOL, day, g, need, pack_of, plan
 
 import check
 import funnel
@@ -73,7 +73,7 @@ def _office(*ban):
     w = tripplan._weather(day(DAYS[0]["date"], 16, 21))
     full = check.Day.of(w, pk._index(closet), pk.Prefs(rules=rs, look=tripplan._look(INTERVIEW, "man", 0.0)))
     office = funnel.Outfit({"base": POLO["id"], "bottoms": WOOL["id"], "footwear": SNEAK["id"]}, 0.0, [], ("base",))
-    return smarten.smartest(office, closet, set(), full, False).picks
+    return smarten.smartest(office, closet, set(), full).picks
 
 
 def test_a_top_and_shoes_their_rules_pair_change_together():
@@ -114,7 +114,7 @@ def test_a_smarter_shirt_brings_a_sweater_as_smart_as_the_old_one():
     full = check.Day.of(w, pk._index(closet), pk.Prefs(rules=rs, look=tripplan._look(INTERVIEW, "man", 0.0)))
     office = funnel.Outfit({"base": OXFORD["id"], "mid": green["id"], "outer": COAT["id"], "bottoms": WOOL["id"],
                             "footwear": DERBY["id"]}, 0.0, [], ("base", "mid", "outer"))
-    d = smarten.smartest(office, closet, set(), full, False).picks
+    d = smarten.smartest(office, closet, set(), full).picks
     assert (d["base"], d["mid"]) == (red["id"], navy["id"]), d
 
 
@@ -131,7 +131,7 @@ def test_the_one_shirt_that_pairs_is_found_however_many_come_first():
     w = tripplan._weather(day(DAYS[0]["date"], 16, 21))
     full = check.Day.of(w, pk._index(closet), pk.Prefs(rules=rs, look=tripplan._look(INTERVIEW, "man", 0.0)))
     office = funnel.Outfit({"base": POLO["id"], "bottoms": WOOL["id"], "footwear": SNEAK["id"]}, 0.0, [], ("base",))
-    d = smarten.smartest(office, closet, set(), full, False).picks
+    d = smarten.smartest(office, closet, set(), full).picks
     assert (d["base"], d["footwear"]) == (shirts[0]["id"], DERBY["id"]), d
 
 
@@ -150,7 +150,7 @@ def test_a_smarter_sweater_brings_a_shirt_as_smart_as_the_old_one():
     full = check.Day.of(w, pk._index(closet), pk.Prefs(rules=rs, look=tripplan._look(INTERVIEW, "man", 0.0)))
     office = funnel.Outfit({"base": white["id"], "mid": plain["id"], "outer": COAT["id"], "bottoms": WOOL["id"],
                             "footwear": DERBY["id"]}, 0.0, [], ("base", "mid", "outer"))
-    d = smarten.smartest(office, closet, set(), full, False).picks
+    d = smarten.smartest(office, closet, set(), full).picks
     assert (d["base"], d["mid"]) == (blue["id"], fine["id"]), d
 
 
@@ -163,7 +163,7 @@ def test_a_dress_is_not_swapped_for_a_blouse_that_leaves_the_legs_bare():
     full = check.Day.of(w, pk._index(closet), pk.Prefs(look=tripplan._look(INTERVIEW, "woman", 0.0)))
     office = funnel.Outfit({"base": dress["id"], "footwear": DERBY["id"]}, 0.0, [], ("base",))
     assert smarten.smartness(blouse, "base") > smarten.smartness(dress, "base")
-    assert smarten.smartest(office, closet, set(), full, False).picks["base"] == dress["id"]
+    assert smarten.smartest(office, closet, set(), full).picks["base"] == dress["id"]
 
 
 def test_past_the_deadline_nothing_is_swapped():
@@ -172,5 +172,15 @@ def test_past_the_deadline_nothing_is_swapped():
     w = tripplan._weather(day(DAYS[0]["date"], 16, 21))
     full = check.Day.of(w, pk._index(closet), pk.Prefs(look=tripplan._look(INTERVIEW, "man", 0.0)))
     office = funnel.Outfit({"base": POLO["id"], "bottoms": WOOL["id"], "footwear": SNEAK["id"]}, 0.0, [], ("base",))
-    assert smarten.smartest(office, closet, set(), full, False, until=0.0).picks == office.picks
-    assert smarten.smartest(office, closet, set(), full, False).picks != office.picks
+    assert smarten.smartest(office, closet, set(), full, smarten.Morning(until=0.0)).picks == office.picks
+    assert smarten.smartest(office, closet, set(), full).picks != office.picks
+
+
+def test_the_trip_coat_is_one_the_interview_can_be_smart_in():
+    """Codex review, 2026-12-27: only the puffer packed; it became the trip's coat and
+    its register kept the interview from the shirt and blazer, the overcoat at home."""
+    from test_trip_coat import CLOSET as WITH_PUFFER
+    from test_trip_coat import NEEDS, PUFFER
+    pack = pack_of(TEE, KNIT, PUFFER, CHINOS, SNEAK)
+    out = tripplan.dress_mornings(DAYS, NEEDS, WITH_PUFFER, pack, ([], "man", 3))
+    assert out[1]["picks"]["outer"] == COAT["id"], out[1]["picks"]

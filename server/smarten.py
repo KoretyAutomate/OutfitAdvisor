@@ -18,6 +18,7 @@ import dataclasses
 import itertools
 import math
 import time
+from typing import NamedTuple
 
 import check
 import funnel
@@ -36,6 +37,21 @@ MAX_SWAPS = 10
 CASUAL = {"base": frozenset({"polo", "t_shirt", "tank"}), "footwear": frozenset({"sneakers"})}
 
 
+class Morning(NamedTuple):
+    """What the swaps need of the morning: rain, the trip so far (id -> mornings since
+    worn), and the time.monotonic() by which they stop."""
+    wet: bool = False
+    ago: dict = {}
+    until: float = math.inf
+
+
+def shown_level(picks: dict, by_id: dict) -> int:
+    """How smart a morning looks, in all: the levels of what is seen, coat included —
+    the trip's one coat is chosen by it too (tripplan._trip_coat; Codex review,
+    2026-12-27: a packed puffer kept the interview from the shirt and blazer)."""
+    return sum(garment.level(by_id[i]) for s, i in picks.items() if i in by_id and s in funnel.VISIBLE)
+
+
 def smartness(item: dict, slot: str) -> tuple[int, bool]:
     return garment.level(item), item.get("type") not in CASUAL.get(slot, ())
 
@@ -44,8 +60,7 @@ def _roles(item: dict) -> list[str]:
     return list(item.get("roles") or [item["category"]])
 
 
-def smartest(o, wearable: list[dict], packed: set, full: "check.Day", wet: bool, ago: dict | None = None,
-             until: float = math.inf):
+def smartest(o, wearable: list[dict], packed: set, full: "check.Day", morning: Morning = Morning()):
     """`o` (a funnel.Outfit) with each garment in SLOTS at its smartest. Among equally
     smart garments, the one worn longest ago on the trip (`ago`: id -> mornings since;
     Codex review, 2026-12-27: the same wool trousers three mornings running), then a
@@ -57,7 +72,7 @@ def smartest(o, wearable: list[dict], packed: set, full: "check.Day", wet: bool,
     smart as the first; Codex review). It never leaves them without a top: a sweater
     worn as the top is not swapped for a blazer over nothing (tripplan._bare). Stops
     at `until` (time.monotonic()) with what it has."""
-    ago = ago or {}
+    wet, ago, until = morning
     by_id = {i["id"]: i for i in wearable}
     ctx = funnel.Ctx(full, 3, relaxed=frozenset(o.relaxed))
     belts = [None, *(i["id"] for i in wearable if "belt" in _roles(i))]

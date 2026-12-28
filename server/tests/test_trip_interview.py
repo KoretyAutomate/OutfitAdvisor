@@ -53,12 +53,7 @@ def test_new_shoes_take_a_belt_that_goes_with_them():
 def test_a_top_their_rule_banned_with_the_old_shoes_is_worn_once_they_change():
     """Codex review, 2026-12-27: no shirts with sneakers kept the polo after the derbies
     came — the top is looked at again once the shoes have changed."""
-    ban = tuple(rules.clean_rules([{"kind": "avoid_pair", "a": {"type": "shirt"}, "b": {"type": "sneakers"}}]))
-    closet = [POLO, OXFORD, KNIT, COAT, WOOL, SNEAK, DERBY]
-    w = tripplan._weather(day(DAYS[0]["date"], 16, 21))
-    full = check.Day.of(w, pk._index(closet), pk.Prefs(rules=ban, look=tripplan._look(INTERVIEW, "man", 0.0)))
-    office = funnel.Outfit({"base": POLO["id"], "bottoms": WOOL["id"], "footwear": SNEAK["id"]}, 0.0, [], ("base",))
-    d = smarten.smartest(office, closet, set(), full, False).picks
+    d = _office(("shirt", "sneakers"))
     assert (d["base"], d["footwear"]) == (OXFORD["id"], DERBY["id"]), d
 
 
@@ -70,3 +65,28 @@ def test_a_cardigan_worn_as_the_outer_layer_gives_way_to_the_blazer():
     mild = [day(DAYS[0]["date"], 11, 15)]
     d = plan(pack_of(OXFORD, cardi, WOOL, DERBY), [INTERVIEW], closet=closet, days=mild)[0]["picks"]
     assert d["outer"] == blazer["id"], d
+
+
+def _office(*ban):
+    closet = [POLO, OXFORD, KNIT, COAT, WOOL, SNEAK, DERBY]
+    rs = tuple(rules.clean_rules([{"kind": "avoid_pair", "a": {"type": a}, "b": {"type": b}} for a, b in ban]))
+    w = tripplan._weather(day(DAYS[0]["date"], 16, 21))
+    full = check.Day.of(w, pk._index(closet), pk.Prefs(rules=rs, look=tripplan._look(INTERVIEW, "man", 0.0)))
+    office = funnel.Outfit({"base": POLO["id"], "bottoms": WOOL["id"], "footwear": SNEAK["id"]}, 0.0, [], ("base",))
+    return smarten.smartest(office, closet, set(), full, False).picks
+
+
+def test_a_top_and_shoes_their_rules_pair_change_together():
+    """Codex review, 2026-12-27: no shirt with sneakers and no polo with derbies — no one
+    swap pairs, the shirt and the derbies do."""
+    d = _office(("shirt", "sneakers"), ("polo", "dress_shoes"))
+    assert (d["base"], d["footwear"]) == (OXFORD["id"], DERBY["id"]), d
+
+
+def test_equally_smart_trousers_still_rotate_across_interview_mornings():
+    """Codex review, 2026-12-27: the same wool trousers three mornings running."""
+    wool2 = g(57, "bottoms", "charcoal wool trousers", "trousers", 4)
+    closet = [OXFORD, KNIT, COAT, CHINOS, WOOL, wool2, DERBY]
+    p = plan(pack_of(OXFORD, KNIT, COAT, CHINOS, DERBY), [INTERVIEW] * 3, closet=closet, days=COLD)
+    legs = [d["picks"]["bottoms"] for d in p]
+    assert all(a != b for a, b in zip(legs, legs[1:], strict=False)), legs

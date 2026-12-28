@@ -15,6 +15,7 @@ through on a wet one. Not the cabin: an interview after landing is dressed for f
 as tripplan._short has it.
 """
 import dataclasses
+import itertools
 
 import check
 import funnel
@@ -24,7 +25,10 @@ import garment
 # over the top the office day wore. Not the undershirt, and not a coat: one coat for the
 # trip (tripplan._trip_coat) — a cardigan or blazer worn as the outer layer is smartened.
 SLOTS = ("base", "bottoms", "footwear", "mid", "outer")
-PASSES = 3      # a swap can free an earlier slot (no shirts with sneakers); then it is settled
+# Each swap makes one garment smarter, so the sweeps end; bounded all the same. A swap
+# can free an earlier slot (no shirts with sneakers), so the sweep starts over after one.
+MAX_SWAPS = 10
+TWO_OF = 3      # the smartest few per slot tried in pairs, where only a pair can change
 # Kinds a garment level ties with smarter ones (garment.TYPE_LEVEL): a polo is a 3 like
 # a button-up, leather sneakers a 3 like chukkas. On a tie, the other one is smarter.
 CASUAL = {"base": frozenset({"polo", "t_shirt", "tank"}), "footwear": frozenset({"sneakers"})}
@@ -38,12 +42,15 @@ def _roles(item: dict) -> list[str]:
     return list(item.get("roles") or [item["category"]])
 
 
-def smartest(o, wearable: list[dict], packed: set, full: "check.Day", wet: bool):
+def smartest(o, wearable: list[dict], packed: set, full: "check.Day", wet: bool, ago: dict | None = None):
     """`o` (a funnel.Outfit) with each garment in SLOTS at its smartest. Among equally
-    smart garments, a packed one first: no fetch for taste alone. Pairing is the daily
-    search's own (funnel.clash, past what `o` already gave up): new shoes take a belt
-    that goes with them, or none (Codex review, 2026-12-27: black derbies kept the
-    brown belt)."""
+    smart garments, the one worn longest ago on the trip (`ago`: id -> mornings since;
+    Codex review, 2026-12-27: the same wool trousers three mornings running), then a
+    packed one: no fetch for taste alone. Pairing is the daily search's own
+    (funnel.clash, past what `o` already gave up): new shoes take a belt that goes with
+    them, or none (Codex review: black derbies kept the brown belt). Where no single
+    swap pairs — no shirt with sneakers, no polo with derbies — two change together."""
+    ago = ago or {}
     by_id = {i["id"]: i for i in wearable}
     ctx = funnel.Ctx(full, 3, relaxed=frozenset(o.relaxed))
     belts = [None, *(i["id"] for i in wearable if "belt" in _roles(i))]
@@ -60,26 +67,35 @@ def smartest(o, wearable: list[dict], packed: set, full: "check.Day", wet: bool)
             return None
         return next((q for b in belts if not funnel.clash(ctx, q := {**p, "belt": b})), None)
 
+    def better(p: dict, slot: str) -> list[dict]:
+        cur = by_id.get(p.get(slot) or "")
+        if cur is None or (slot == "outer" and check.is_coat(cur)):
+            return []
+        worn = {v for v in p.values() if v}
+        out = [i for i in wearable if slot in _roles(i) and i["id"] not in worn
+               and not (slot == "outer" and check.is_coat(i))
+               and smartness(i, slot) > smartness(cur, slot)
+               and not (wet and slot == "footwear" and garment.wets_through(i) and not garment.wets_through(cur))]
+        out.sort(key=lambda i: (smartness(i, slot), ago.get(i["id"], 99), i["id"] in packed, i["id"]), reverse=True)
+        return out
+
+    def swap(p: dict, now: tuple) -> tuple[dict, tuple] | None:
+        """The first change that leaves the morning no worse: one garment, else two."""
+        for slot in SLOTS:
+            for i in better(p, slot):
+                if (t := fitted({**p, slot: i["id"]})) is not None and (c := cost(t)) <= now:
+                    return t, c
+        for a, b in itertools.combinations(SLOTS, 2):
+            for i, j in itertools.product(better(p, a)[:TWO_OF], better(p, b)[:TWO_OF]):
+                if i["id"] != j["id"] and (t := fitted({**p, a: i["id"], b: j["id"]})) is not None \
+                        and (c := cost(t)) <= now:
+                    return t, c
+        return None
+
     picks = dict(o.picks)
     now = cost(picks)
-    for _ in range(PASSES):
-        moved = False
-        for slot in SLOTS:
-            cur = by_id.get(picks.get(slot) or "")
-            if cur is None or (slot == "outer" and check.is_coat(cur)):
-                continue
-            worn = {v for v in picks.values() if v}
-            better = [i for i in wearable if slot in _roles(i) and i["id"] not in worn
-                      and not (slot == "outer" and check.is_coat(i))
-                      and smartness(i, slot) > smartness(cur, slot)
-                      and not (wet and slot == "footwear" and garment.wets_through(i)
-                               and not garment.wets_through(cur))]
-            better.sort(key=lambda i: (smartness(i, slot), i["id"] in packed, i["id"]), reverse=True)
-            for i in better:
-                trial = fitted({**picks, slot: i["id"]})
-                if trial is not None and (c := cost(trial)) <= now:
-                    picks, now, moved = trial, c, True
-                    break
-        if not moved:
+    for _ in range(MAX_SWAPS):
+        if (step := swap(picks, now)) is None:
             break
+        picks, now = step
     return dataclasses.replace(o, picks=picks)

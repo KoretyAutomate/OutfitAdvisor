@@ -212,6 +212,10 @@
   .tripPacked .item{width:62px}
   .tripPacked .item .nm{font-size:.58rem;padding:3px 4px}
   .tripPacked .item .cnt,.tripPacked .item .dirty{font-size:.55rem;padding:0 4px}
+  /* Two badges don't fit side by side on a tile this narrow: the laundry one goes under
+     the count, so "drying" never covers how many are clean (Codex review). */
+  .tripPacked .item .cnt{top:3px;right:3px}
+  .tripPacked .item .dirty{top:auto;left:3px;bottom:22px}
   /* Second level inside a folder — "Tops ▸ Polo shirt" (2026-08-20). */
   .subHead{display:flex;align-items:baseline;gap:7px;margin:10px 0 0;padding-left:2px}
   /* The seasonal closet: still there and tappable, just out of the way. */

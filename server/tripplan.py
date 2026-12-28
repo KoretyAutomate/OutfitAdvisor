@@ -236,9 +236,9 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     against the WHOLE wardrobe — a search of the suitcase alone cannot see the boots
     at home and calls its mesh pair fine (Codex review, 2026-12-26); then the rest of
     the weather tier (out of season, no knit under the coat: rank[0], [3]), the layers
-    short of the day ([6]), and yesterday's shirt or sweater again. No shirt or tee where
-    one could go comes right after the hard issues."""
-    at_level, by_id, dry_owned, full, yesterday, cabin = ctx
+    short of the day ([6]), and yesterday's shirt or sweater again, then any earlier
+    day's. No shirt or tee where one could go comes right after the hard issues."""
+    at_level, by_id, dry_owned, full, ago, cabin = ctx
     # The daily check against EVERYTHING they own: what a search of the suitcase calls an
     # unavoidable gap — no knit, summer legs, no snow boots — is a hard issue when home
     # has the answer (Codex review, 2026-12-26; the search's last resort even serves
@@ -260,13 +260,17 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     # 2026-12-27: "Why is the sweater the same for all of the days?").
     # A cardigan worn as the outer layer is knitwear seen all day, a coat is not (Codex review).
     shown = [s for s in (*REPEATS, "outer") if s != "outer" or not coat]
-    repeat = sum(o.picks.get(s) in yesterday for s in shown)
+    repeat = sum(ago.get(o.picks.get(s)) == 1 for s in shown)
+    # Then any earlier morning's (user, 2026-12-27: "Make sure the same outfit is not
+    # recommended twice" — the first travel day's outfit again on the last).
+    again = sum(o.picks.get(s) in ago for s in shown)
     # No shirt or tee while one at home could go: a sweater straight over the undershirt
     # is the trip's own making — a relaxed travel day sets the shirts aside, and the
     # daily advice puts a top under it (user, 2026-12-27: "What even happened to the
     # standard rule?"). After the hard issues: a top that breaks a rule is no fix.
     topless = not o.picks.get("base") and full.owns_for("base", o.picks)
-    return _bare(o.picks, by_id), hard, topless, below, depth, cold_seat, wet, o.rank[0], o.rank[3], o.rank[6], repeat
+    return (_bare(o.picks, by_id), hard, topless, below, depth, cold_seat, wet, o.rank[0], o.rank[3], o.rank[6],
+            repeat, again)
 
 
 def _cold_on_board(picks: dict, cabin: "check.Day", by_id: dict) -> bool:
@@ -396,10 +400,9 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     user_rules, gender = ctx[0], ctx[1]
     look = _look(need, gender, time.monotonic())
     full = check.Day.of(w, pk._index(wearable), pk.Prefs(rules=tuple(user_rules), look=look))
-    yesterday = frozenset(i for i, n in ctx[2].items() if n == 1)
     cabin = None if not need.travel else check.Day.of(_cabin_weather(w), pk._index(wearable),
                                                       pk.Prefs(rules=tuple(user_rules), look=look))
-    judge = (_allowed(top), {i["id"]: i for i in wearable}, dry_owned, full, yesterday, cabin)
+    judge = (_allowed(top), {i["id"]: i for i in wearable}, dry_owned, full, ctx[2], cabin)
     # The suitcase; then it plus the shirts and sweaters at home, where a repeat is
     # mended without bringing trousers and shoes along; then the whole closet.
     for pool in _distinct([top, wearable]):

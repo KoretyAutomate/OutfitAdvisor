@@ -185,3 +185,28 @@ def test_the_trip_coat_is_one_the_interview_can_be_smart_in():
     pack = pack_of(TEE, KNIT, PUFFER, CHINOS, SNEAK)
     out = tripplan.dress_mornings(DAYS, NEEDS, WITH_PUFFER, pack, ([], "man", 3))
     assert out[1]["picks"]["outer"] == COAT["id"], out[1]["picks"]
+
+
+def test_a_long_trip_lets_the_interview_wear_a_smarter_coat():
+    """Codex review, 2026-12-27: past the planned mornings no coat is the trip's, and the
+    packed puffer must not be frozen in place — the overcoat at home is smarter."""
+    from test_trip_coat import CLOSET as WITH_PUFFER
+    from test_trip_coat import NEEDS, PUFFER
+    pack = pack_of(TEE, KNIT, PUFFER, CHINOS, SNEAK)
+    out = tripplan.dress_mornings(DAYS, NEEDS, WITH_PUFFER, pack, ([], "man", 4))
+    assert out[1]["picks"]["outer"] == COAT["id"], out[1]["picks"]
+
+
+def test_a_smarter_shirt_that_is_too_warm_is_not_worn():
+    """Codex review, 2026-12-27: a warmer formal shirt traded the light one's cold for
+    too hot — the search serves cold as a last resort, never overheating."""
+    light = g(71, "base", "light linen shirt", "shirt", 1, colors=["white"])
+    heavy = g(72, "base", "heavy flannel dress shirt", "shirt", 5, level=4, colors=["blue"])
+    closet = [light, heavy, WOOL, DERBY, KNIT]     # the sweater makes the light shirt's cold a fault
+    w = tripplan._weather(day(DAYS[0]["date"], 10, 22))
+    full = check.Day.of(w, pk._index(closet), pk.Prefs(look=tripplan._look(INTERVIEW, "man", 0.0)))
+    office = funnel.Outfit({"base": light["id"], "bottoms": WOOL["id"], "footwear": DERBY["id"]}, 0.0, [], ("base",))
+    hard = check.hard(check.issues({**office.picks, "base": heavy["id"]}, full))
+    # The setup: one hard issue each way — cold in the light shirt, too warm in the heavy.
+    assert hard - funnel.COLD and check.hard(check.issues(office.picks, full)) <= funnel.COLD, hard
+    assert smarten.smartest(office, closet, set(), full).picks["base"] == light["id"]

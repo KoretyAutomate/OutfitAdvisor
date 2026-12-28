@@ -7,10 +7,12 @@ make it as smart as possible as a rule." So the interview morning is first dress
 an office day (tripplan), then each garment it wears is swapped, slot by slot, for the
 smartest one owned that plays the same part. The shape never changes: no layer is
 added for the occasion — no blazer over a shirt that the office day had no jacket for
-— and none is taken away. The coat stays the trip's (one coat, tripplan._trip_coat).
+— and none is taken away. A coat is swapped only for a coat: where the trip has one
+coat (tripplan._trip_coat) it is the only one these garments hold.
 
 A swap is kept only where the morning is no worse for it: no more hard issues (their
-rules, warmth, the stacking rules), no more issues of any kind, and no shoes that soak
+rules, warmth, the stacking rules) and none of a new kind but cold, no more issues of
+any kind, and no shoes that soak
 through on a wet one. Not the cabin: an interview after landing is dressed for first,
 as tripplan._short has it.
 """
@@ -25,8 +27,7 @@ import funnel
 import garment
 
 # What is swapped, most seen first: the top, the trousers, the shoes, then the layers
-# over the top the office day wore. Not the undershirt, and not a coat: one coat for the
-# trip (tripplan._trip_coat) — a cardigan or blazer worn as the outer layer is smartened.
+# over the top the office day wore, and the outer layer. Not the undershirt.
 SLOTS = ("base", "bottoms", "footwear", "mid", "outer")
 OPEN_FRONT = frozenset({"blazer", "cardigan", "waistcoat"})   # over a top, never one
 # Each swap makes one garment smarter, so the sweeps end; bounded all the same. A swap
@@ -77,15 +78,22 @@ def smartest(o, wearable: list[dict], packed: set, full: "check.Day", morning: M
     ctx = funnel.Ctx(full, 3, relaxed=frozenset(o.relaxed))
     belts = [None, *(i["id"] for i in wearable if "belt" in _roles(i))]
 
-    def cost(p: dict) -> tuple[int, int, int]:
+    def cost(p: dict) -> tuple[int, int, int, frozenset]:
         """What the morning goes without (a top, legs — a dress is legs; Codex review:
-        a blouse for the dress left them bare), then hard issues, then any issues."""
+        a blouse for the dress left them bare), then hard issues, then any issues, and
+        which hard issues they are."""
         found = check.issues(p, full)
         mid = by_id.get(p.get("mid") or "") or {}
         onepiece = (by_id.get(p.get("base") or "") or {}).get("group") == "onepiece"
         topless = not p.get("base") and (not mid or mid.get("type") in OPEN_FRONT)
         bare = topless + (not p.get("bottoms") and not onepiece)
-        return bare, len(check.hard(found)), len(found)
+        return bare, len(check.hard(found)), len(found), frozenset(check.hard(found))
+
+    def no_worse(c: tuple, now: tuple) -> bool:
+        """No more of anything, and no hard issue of a new kind but cold: the search
+        serves cold as a last resort, never too hot (funnel._evaluate; Codex review,
+        2026-12-27: a warmer shirt traded cold for hot-base)."""
+        return c[:3] <= now[:3] and not (c[3] - now[3] - funnel.COLD)
 
     def fitted(p: dict) -> dict | None:
         """These picks, or with a belt that goes; None where nothing makes them pair."""
@@ -97,11 +105,11 @@ def smartest(o, wearable: list[dict], packed: set, full: "check.Day", morning: M
 
     def better(p: dict, slot: str, strict: bool = True) -> list[dict]:
         cur = by_id.get(p.get(slot) or "")
-        if cur is None or (slot == "outer" and check.is_coat(cur)):
+        if cur is None:
             return []
         worn = {v for v in p.values() if v}
         out = [i for i in wearable if slot in _roles(i) and i["id"] not in worn
-               and not (slot == "outer" and check.is_coat(i))
+               and (slot != "outer" or check.is_coat(i) == check.is_coat(cur))   # a coat for a coat
                and (smartness(i, slot), not strict) > (smartness(cur, slot), False)   # >, or >= unless strict
                and not (wet and slot == "footwear" and garment.wets_through(i) and not garment.wets_through(cur))]
         out.sort(key=lambda i: (smartness(i, slot), ago.get(i["id"], 99), i["id"] in packed, i["id"]), reverse=True)
@@ -113,14 +121,14 @@ def smartest(o, wearable: list[dict], packed: set, full: "check.Day", morning: M
             for i in better(p, slot):
                 if time.monotonic() >= until:
                     return None
-                if (t := fitted({**p, slot: i["id"]})) is not None and (c := cost(t)) <= now:
+                if (t := fitted({**p, slot: i["id"]})) is not None and no_worse(c := cost(t), now):
                     return t, c
         for a, b in itertools.permutations(SLOTS, 2):
             for i, j in itertools.product(better(p, a), better(p, b, strict=False)):
                 if time.monotonic() >= until:
                     return None
                 if i["id"] != j["id"] and (t := fitted({**p, a: i["id"], b: j["id"]})) is not None \
-                        and (c := cost(t)) <= now:
+                        and no_worse(c := cost(t), now):
                     return t, c
         return None
 

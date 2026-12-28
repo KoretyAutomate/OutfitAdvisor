@@ -11,6 +11,8 @@ no morning wears stays home, and the ones worn say which days they are for.
 Underwear, socks and accessories are left as the list has them: underwear is counted
 by the trip's length (packing.top_up), and a scarf or an umbrella is the model's call.
 """
+from vocab import NON_SLOT_TYPES
+
 SHOWN = frozenset({"base", "mid", "outer", "bottoms", "footwear"})   # what a morning's picture shows
 
 
@@ -24,17 +26,23 @@ def _why(days: list[dict]) -> str:
     return ("for " + " and ".join(words))[:60]
 
 
-def match(plan: list[dict], pack: list[dict], text: str | None) -> str | None:
+def _shown(p: dict, by_id: dict) -> bool:
+    """A garment a picture would show. Socks file under footwear, but no morning wears
+    them (NON_SLOT_TYPES), so they are never pictured and stay as packed (Codex review)."""
+    return p["category"] in SHOWN and (by_id.get(p["id"]) or {}).get("type") not in NON_SLOT_TYPES
+
+
+def match(plan: list[dict], pack: list[dict], text: str | None, by_id: dict) -> str | None:
     """Repair `pack` in place to the plan's garments; returns the packing text rewritten to
     say so, since its bullets were written for the list before (tripplan.mornings adds
-    its coat line after)."""
+    its coat line after). `by_id`: the closet's items by id."""
     worn: dict[str, list[dict]] = {}
     for day in plan:
         for iid in dict.fromkeys(v for v in (day.get("picks") or {}).values() if v):
             worn.setdefault(iid, []).append(day)
-    left = [p for p in pack if p["category"] in SHOWN and p["id"] not in worn]
+    left = [p for p in pack if _shown(p, by_id) and p["id"] not in worn]
     # One of each worn garment: the same shirt on two mornings is still one shirt.
-    pack[:] = [{**p, "qty": 1, "why": _why(worn[p["id"]])} if p["category"] in SHOWN else p
+    pack[:] = [{**p, "qty": 1, "why": _why(worn[p["id"]])} if _shown(p, by_id) else p
                for p in pack if p not in left]
     if not text:
         return text

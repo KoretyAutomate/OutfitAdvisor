@@ -3,14 +3,19 @@ in picture vs selected are different"). Fictional data."""
 import json
 
 from test_trip_plan import CLOSET, _body, api, pack_of
-from test_trip_plan import CHINOS, COAT, KNIT, OXFORD, SNEAK, TEE
+from test_trip_plan import CHINOS, COAT, KNIT, OXFORD, SNEAK, TEE, g
 
 import llm
 import planpack
 import tripplan
 
-SOCKS = {"id": "itm-00000301", "category": "inner", "label": "grey undershirt"}   # only what the list holds
-SCARF = {"id": "itm-00000302", "category": "neck", "label": "plaid wool scarf"}
+UNDER = {"id": "itm-00000301", "category": "inner", "label": "grey undershirt", "type": "undershirt"}
+SOCKS = {"id": "itm-00000303", "category": "footwear", "label": "navy wool socks", "type": "socks"}
+SCARF = {"id": "itm-00000302", "category": "neck", "label": "plaid wool scarf", "type": "scarf"}
+
+
+def by_id(*extra):
+    return {i["id"]: i for i in [*CLOSET, UNDER, SOCKS, SCARF, *extra]}
 
 
 def morning(date, picks, why=("travel",)):
@@ -18,14 +23,15 @@ def morning(date, picks, why=("travel",)):
 
 
 PLAN = [morning("d1", {"base": TEE["id"], "bottoms": CHINOS["id"], "footwear": SNEAK["id"], "outer": COAT["id"]}),
-        morning("d2", {"inner": SOCKS["id"], "base": OXFORD["id"], "mid": KNIT["id"], "bottoms": CHINOS["id"],
+        morning("d2", {"inner": UNDER["id"], "base": OXFORD["id"], "mid": KNIT["id"], "bottoms": CHINOS["id"],
                        "footwear": SNEAK["id"], "outer": COAT["id"]}, ("an interview", "a dinner out"))]
 
 
 def test_a_garment_no_morning_wears_stays_home_and_the_text_says_so():
     from test_trip_plan import BLUE, CARGO
     pack = pack_of(TEE, OXFORD, BLUE, KNIT, CHINOS, CARGO, SNEAK, COAT)
-    text = planpack.match(PLAN, pack, "• Tops: the light blue dress shirt\n• Cargo for the flight\n\nTip: layer the blue shirt")
+    old = "• Tops: the light blue dress shirt\n• Cargo for the flight\n\nTip: layer the blue shirt"
+    text = planpack.match(PLAN, pack, old, by_id())
     assert [p["id"] for p in pack] == [i["id"] for i in (TEE, OXFORD, KNIT, CHINOS, SNEAK, COAT)]
     # The model's bullets and tip named what is now at home: none of it stays.
     assert text == ("• Packed to match the 2 mornings pictured.\n"
@@ -34,21 +40,24 @@ def test_a_garment_no_morning_wears_stays_home_and_the_text_says_so():
 
 def test_what_is_worn_says_for_which_days_and_counts_once():
     pack = [{**p, "qty": 2} for p in pack_of(TEE, OXFORD, KNIT, CHINOS, SNEAK, COAT)]
-    text = planpack.match(PLAN, pack, "• bullets")
+    text = planpack.match(PLAN, pack, "• bullets", by_id())
     why = {p["id"]: (p["why"], p["qty"]) for p in pack}
     assert why[OXFORD["id"]] == ("for an interview and a dinner out", 1)
     assert why[TEE["id"]] == ("for travel", 1)
     assert why[CHINOS["id"]] == ("for travel and an interview and a dinner out", 1)   # worn twice, one pair
     assert text == "• Packed to match the 2 mornings pictured.", "nothing left home, no tip"
-    assert planpack.match(PLAN, pack, None) is None and planpack.match(PLAN, pack, "") == ""
+    assert planpack.match(PLAN, pack, None, by_id()) is None and planpack.match(PLAN, pack, "", by_id()) == ""
 
 
-def test_underwear_and_accessories_stay_as_the_list_has_them():
-    pack = [*pack_of(TEE, OXFORD, KNIT, CHINOS, SNEAK, COAT), {**pack_of(SOCKS)[0], "qty": 3}, *pack_of(SCARF)]
-    planpack.match(PLAN, pack, "x")
-    # Worn on a morning, the undershirts are still counted by the trip and keep their reason.
+def test_underwear_socks_and_accessories_stay_as_the_list_has_them():
+    pack = [*pack_of(TEE, OXFORD, KNIT, CHINOS, SNEAK, COAT), {**pack_of(UNDER)[0], "qty": 3},
+            {**pack_of(SOCKS)[0], "qty": 4}, *pack_of(SCARF)]
+    text = planpack.match(PLAN, pack, "x", by_id())
+    # Worn on a morning, the undershirts are still counted by the trip and keep their reason;
+    # socks file under footwear but are never pictured (Codex review).
     kept = {p["id"]: (p["qty"], p["why"]) for p in pack}
-    assert kept[SOCKS["id"]] == (3, "x") and kept[SCARF["id"]] == (1, "x")
+    assert kept[UNDER["id"]] == (3, "x") and kept[SCARF["id"]] == (1, "x") and kept[SOCKS["id"]] == (4, "x")
+    assert "Left at home" not in text, text
 
 
 def test_only_a_trip_planned_whole_is_matched():
@@ -68,14 +77,18 @@ def test_mornings_leave_a_longer_trips_list_alone():
 def test_through_packing_every_shown_garment_is_pictured_and_every_picture_packed(monkeypatch):
     client = api.__wrapped__(monkeypatch)
 
+    socks = g(304, "footwear", "navy wool socks", "socks", 2, count=4)
+    closet = [*CLOSET, socks]
+
     async def pack_everything(messages, max_tokens, timeout=45, **kw):
-        ids = [{"id": f"p{k + 1}", "qty": 1, "why": "x"} for k in range(len(CLOSET))]
+        ids = [{"id": f"p{k + 1}", "qty": 1, "why": "x"} for k in range(len(closet))]
         return json.dumps({"pack": ids, "gaps": [], "bullets": ["All of it"], "tip": "x"})
     monkeypatch.setattr(llm, "_chat", pack_everything)
-    d = client.post("/packing", json=_body()).json()
+    d = client.post("/packing", json=_body(closet=closet)).json()
     assert len(d["plan"]) == 3, d["plan"]
     pictured = {v for x in d["plan"] for v in x["picks"].values() if v}
-    shown = {p["id"] for p in d["pack"] if p["category"] in planpack.SHOWN}
+    shown = {p["id"] for p in d["pack"] if p["category"] in planpack.SHOWN and p["id"] != socks["id"]}
     assert shown == {v for v in pictured if v in {i["id"] for i in CLOSET}}, (shown, pictured)
+    assert socks["id"] in {p["id"] for p in d["pack"]}, "socks are never pictured, and still pack"
     assert "• Packed to match the 3 mornings pictured." in d["packing_text"], d["packing_text"]
     assert "All of it" not in d["packing_text"] and "Added from your closet" not in d["packing_text"]

@@ -1,7 +1,8 @@
 """An interview is the office day made as smart as it can be, no layer added (user,
 2026-12-27: "just simply take office outfit but make it as smart as possible as a
 rule"). Fictional closet only."""
-from test_trip_plan import BLAZER, CHINOS, COAT, DAYS, DERBY, KNIT, OXFORD, SNEAK, TEE, WOOL, day, g, need, pack_of, plan
+from test_trip_plan import (BLAZER, CHINOS, COAT, DAYS, DERBY, KNIT, OXFORD, SNEAK, TEE, WOOL, day, g, need,
+                             pack_of, plan)
 
 import check
 import funnel

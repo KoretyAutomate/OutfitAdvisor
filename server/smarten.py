@@ -60,7 +60,7 @@ def _roles(item: dict) -> list[str]:
     return list(item.get("roles") or [item["category"]])
 
 
-def smartest(o, wearable: list[dict], packed: set, full: "check.Day", morning: Morning = Morning()):
+def smartest(o, wearable: list[dict], packed: set, full: "check.Day", morning: Morning | None = None):
     """`o` (a funnel.Outfit) with each garment in SLOTS at its smartest. Among equally
     smart garments, the one worn longest ago on the trip (`ago`: id -> mornings since;
     Codex review, 2026-12-27: the same wool trousers three mornings running), then a
@@ -72,7 +72,7 @@ def smartest(o, wearable: list[dict], packed: set, full: "check.Day", morning: M
     smart as the first; Codex review). It never leaves them without a top: a sweater
     worn as the top is not swapped for a blazer over nothing (tripplan._bare). Stops
     at `until` (time.monotonic()) with what it has."""
-    wet, ago, until = morning
+    wet, ago, until = morning or Morning()
     by_id = {i["id"]: i for i in wearable}
     ctx = funnel.Ctx(full, 3, relaxed=frozenset(o.relaxed))
     belts = [None, *(i["id"] for i in wearable if "belt" in _roles(i))]

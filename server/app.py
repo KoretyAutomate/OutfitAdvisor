@@ -334,7 +334,7 @@ async def packing(req: PackingRequest):
             if added and text:
                 text = f"• {added}\n{text}"
             who = (rules.clean_rules(req.rules), req.gender, trip_days)   # one coat if short
-            budget = (t0 + tripplan.PLAN_BY_S, text, summary["mode"])   # the list matched to a forecast's plan
+            budget = (t0 + tripplan.PLAN_BY_S, text, (summary["mode"], tuple(req.styles)))   # planpack.covers
             plan, text = await asyncio.to_thread(tripplan.mornings, felt[0][:len(needs)], needs,
                                                  trippack.plannable(items, gone, (lo, hi)), pack, who, budget)
 

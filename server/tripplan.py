@@ -505,17 +505,17 @@ def dress_mornings(days: list[dict], needs: list[Need], items: list[dict], pack:
 
 def mornings(days: list[dict], needs: list[Need], items: list[dict], pack: list[dict], who: tuple,
              budget: tuple) -> tuple[list[dict], str]:
-    """dress_mornings, the text told of a coat left home (Codex review, 2026-12-27), and on a
-    forecast trip planned whole the list matched to the plan. `budget`: (until, the text, weather mode)."""
-    until, text, mode = budget
+    """dress_mornings, a coat left home told (2026-12-27), a whole trip's list matched (planpack).
+    `budget`: (until, the packing text, (the weather's mode, the trip's styles))."""
+    until, text, (mode, styles) = budget
     by_id = {i["id"]: i for i in items}
 
     def coats() -> dict:
         return {p["id"]: p for p in pack if check.is_coat(by_id.get(p["id"]) or {})}
     before = coats()
     plan = dress_mornings(days, needs, items, pack, who, until)
+    text = planpack.match(plan, pack, text, by_id) if planpack.covers(plan, needs, (mode, styles, *who[2:])) else text
     kept, left = coats(), [p["label"] for i, p in before.items() if i not in coats()]
-    text = planpack.match(plan, pack, text, by_id) if planpack.covers(plan, (who[2:] or [0])[0], mode) else text
     if left and kept and text:
         text = (f"• One coat for this trip: {next(iter(kept.values()))['label']}. "
                 f"Left at home: {', '.join(left)}.\n{text}")

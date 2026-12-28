@@ -2,7 +2,7 @@
 in picture vs selected are different"). Fictional data."""
 import json
 
-from test_trip_plan import CLOSET, _body, api, pack_of
+from test_trip_plan import CLOSET, _body, api, need, pack_of
 from test_trip_plan import CHINOS, COAT, KNIT, OXFORD, SNEAK, TEE, g
 
 import llm
@@ -64,6 +64,19 @@ def test_a_top_worn_on_two_mornings_packs_a_clean_copy_for_each():
     assert {p["id"]: p["qty"] for p in pack}[TEE["id"]] == 1
 
 
+def test_a_shirt_filed_as_a_mid_layer_worn_as_the_top_packs_a_copy_a_morning():
+    shirt = {**OXFORD, "category": "mid", "roles": ["base", "mid", "outer"], "availableCount": 3}
+    plan = [morning(f"d{k}", {"base": shirt["id"], "bottoms": CHINOS["id"]}) for k in range(3)]
+    pack = [{**pack_of(OXFORD)[0], "category": "mid", "qty": 3}, *pack_of(CHINOS)]
+    planpack.match(plan, pack, "x", by_id(shirt))
+    assert {p["id"]: p["qty"] for p in pack} == {OXFORD["id"]: 3, CHINOS["id"]: 1}
+    # The same shirt worn open over a tee, as a layer: one is enough.
+    plan = [morning(f"d{k}", {"base": TEE["id"], "mid": shirt["id"], "bottoms": CHINOS["id"]}) for k in range(3)]
+    pack = [{**pack_of(OXFORD)[0], "category": "mid", "qty": 3}, *pack_of(TEE, CHINOS)]
+    planpack.match(plan, pack, "x", by_id(shirt))
+    assert {p["id"]: p["qty"] for p in pack}[OXFORD["id"]] == 1
+
+
 def test_underwear_socks_and_accessories_stay_as_the_list_has_them():
     pack = [*pack_of(TEE, OXFORD, KNIT, CHINOS, SNEAK, COAT), {**pack_of(UNDER)[0], "qty": 3},
             {**pack_of(SOCKS)[0], "qty": 4}, *pack_of(SCARF)]
@@ -76,18 +89,33 @@ def test_underwear_socks_and_accessories_stay_as_the_list_has_them():
 
 
 def test_only_a_trip_planned_whole_from_a_forecast_is_matched():
-    assert planpack.covers(PLAN, 2, "forecast") and planpack.covers(PLAN, 1, "forecast")
-    assert not planpack.covers(PLAN, 3, "forecast"), "a day without a picture still needs its clothes"
-    assert not planpack.covers([], 0, "forecast") and not planpack.covers([], 2, "forecast")
+    one = ("forecast", ("smart",))
+    named = [need(2, "", ("travel",), True), need(4, "office", ("an interview", "a dinner out"))]
+    assert planpack.covers(PLAN, named, (*one, 2)) and planpack.covers(PLAN, named, (*one, 1))
+    assert not planpack.covers(PLAN, named, (*one, 3)), "a day without a picture still needs its clothes"
+    assert not planpack.covers([], [], (*one, 0)) and not planpack.covers([], [], (*one, 2))
+    assert not planpack.covers(PLAN, named, one), "no length given: nothing is known to be whole"
     # Typical weather: the mornings are average days, the list packs for the extremes (Codex review).
-    assert not planpack.covers(PLAN, 2, "normals")
+    assert not planpack.covers(PLAN, named, ("normals", ("smart",), 2))
+
+
+def test_two_styles_match_only_when_every_morning_says_what_it_is_for():
+    two = ("forecast", ("active", "smart"), 2)
+    # A morning with no event wears the first style only; the list packs for both (Codex review).
+    assert not planpack.covers(PLAN, [need(1, "", ()), need(1, "", ())], two)
+    assert not planpack.covers(PLAN, [need(2, "", ("travel",), True), need(1, "", ())], two)
+    # The user's trip: travel, an interview and a dinner, travel — each day named.
+    assert planpack.covers(PLAN, [need(2, "", ("travel",), True), need(4, "office", ("an interview",))], two)
+    # The same style twice is one style.
+    assert planpack.covers(PLAN, [need(1, "", ()), need(1, "", ())], ("forecast", ("smart", "smart"), 2))
 
 
 def test_mornings_leave_a_longer_trips_list_alone():
     pack = pack_of(*CLOSET)
     from test_trip_coat import NEEDS
     from test_trip_plan import DAYS
-    plan, _ = tripplan.mornings(DAYS, NEEDS, CLOSET, pack, ([], "man", 5), (float("inf"), "t", "forecast"))
+    budget = (float("inf"), "t", ("forecast", ("smart",)))
+    plan, _ = tripplan.mornings(DAYS, NEEDS, CLOSET, pack, ([], "man", 5), budget)
     assert len(plan) == 3 and {p["id"] for p in pack} >= {i["id"] for i in CLOSET if i["category"] == "base"}
 
 
@@ -130,4 +158,31 @@ def test_through_packing_a_typical_weather_trip_keeps_its_list(monkeypatch):
     assert len(d["plan"]) == 3 and d["forecast"]["summary"]["mode"] == "normals"
     pictured = {v for x in d["plan"] for v in x["picks"].values() if v}
     assert {p["id"] for p in d["pack"]} - pictured, "garments no morning wears stay on a normals list"
+    assert "mornings pictured" not in d["packing_text"] and "All of it" in d["packing_text"]
+
+
+def test_a_coat_no_warm_morning_wears_is_not_named_as_the_trips_coat():
+    """Two coats packed for a warm trip: the one-coat rule keeps one, the match takes it off as
+    no morning wears it, and the coat line must not still name it (Codex review)."""
+    from test_trip_plan import COAT2, DAYS, day
+    warm = [day(d["date"], 25, 29) for d in DAYS]
+    needs = [need(2, "", ("travel",), True), need(4, "office", ("an interview",)), need(2, "", ("travel",), True)]
+    pack = pack_of(*CLOSET)
+    budget = (float("inf"), "t", ("forecast", ("smart",)))
+    plan, text = tripplan.mornings(warm, needs, CLOSET, pack, ([], "man", 3), budget)
+    worn = {v for x in plan for v in x["picks"].values() if v}
+    assert len(plan) == 3 and not worn & {COAT["id"], COAT2["id"]}, "a warm trip wears no coat"
+    assert not {COAT["id"], COAT2["id"]} & {p["id"] for p in pack}
+    assert "One coat for this trip" not in text, text
+
+
+def test_through_packing_a_two_style_holiday_without_events_keeps_its_list(monkeypatch):
+    client = api.__wrapped__(monkeypatch)
+
+    async def pack_everything(messages, max_tokens, timeout=45, **kw):
+        ids = [{"id": f"p{k + 1}", "qty": 1, "why": "x"} for k in range(len(CLOSET))]
+        return json.dumps({"pack": ids, "gaps": [], "bullets": ["All of it"], "tip": "x"})
+    monkeypatch.setattr(llm, "_chat", pack_everything)
+    d = client.post("/packing", json=_body(type="vacation", styles=["casual", "smart"], occasions=[], travelKm=5)).json()
+    assert len(d["plan"]) == 3, d["plan"]
     assert "mornings pictured" not in d["packing_text"] and "All of it" in d["packing_text"]

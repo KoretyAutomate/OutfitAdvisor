@@ -421,8 +421,8 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
                 if best is None or _short(o, need, judge) < _short(best, need, judge):
                     best = o
             if best is not None and not any(_short(best, need, judge)):
-                return smarten.smartest(best, wearable, packed, full, garment.wet(w), ctx[2]) if smart else best
-    return smarten.smartest(best, wearable, packed, full, garment.wet(w), ctx[2]) if smart and best else best
+                return smarten.smartest(best, wearable, packed, full, garment.wet(w), *ctx[2:4]) if smart else best
+    return smarten.smartest(best, wearable, packed, full, garment.wet(w), *ctx[2:4]) if smart and best else best
 
 
 def _searchable(items: list[dict], need: Need) -> list[dict]:

@@ -90,3 +90,65 @@ def test_equally_smart_trousers_still_rotate_across_interview_mornings():
     p = plan(pack_of(OXFORD, KNIT, COAT, CHINOS, DERBY), [INTERVIEW] * 3, closet=closet, days=COLD)
     legs = [d["picks"]["bottoms"] for d in p]
     assert all(a != b for a, b in zip(legs, legs[1:], strict=False)), legs
+
+
+def test_a_sweater_worn_as_the_top_is_not_swapped_for_a_blazer_over_nothing():
+    """Codex review, 2026-12-27: no shirt packed or owned, the sweater is the top."""
+    from test_trip_plan import BLAZER
+    closet = [KNIT, BLAZER, COAT, WOOL, DERBY]
+    d = plan(pack_of(*closet), [INTERVIEW], closet=closet, days=COLD)[0]["picks"]
+    assert d.get("base") or d.get("mid") == KNIT["id"], d
+
+
+def test_a_smarter_shirt_brings_a_sweater_as_smart_as_the_old_one():
+    """Codex review, 2026-12-27: the smarter shirt clashes with the green sweater, and
+    the navy one, no smarter, is what makes it wearable."""
+    red = g(58, "base", "red poplin shirt", "shirt", 2, level=4, colors=["red"])
+    green = g(59, "mid", "green crew-neck sweater", "sweater", 3, colors=["green"])
+    navy = g(60, "mid", "navy crew-neck sweater", "sweater", 3, colors=["navy"])
+    rs = tuple(rules.clean_rules([{"kind": "avoid_pair", "a": {"type": "shirt", "color": "red"},
+                                   "b": {"type": "sweater", "color": "green"}}]))
+    assert rs
+    closet = [OXFORD, red, green, navy, COAT, WOOL, DERBY]
+    w = tripplan._weather(COLD[0])
+    full = check.Day.of(w, pk._index(closet), pk.Prefs(rules=rs, look=tripplan._look(INTERVIEW, "man", 0.0)))
+    office = funnel.Outfit({"base": OXFORD["id"], "mid": green["id"], "outer": COAT["id"], "bottoms": WOOL["id"],
+                            "footwear": DERBY["id"]}, 0.0, [], ("base", "mid", "outer"))
+    d = smarten.smartest(office, closet, set(), full, False).picks
+    assert (d["base"], d["mid"]) == (red["id"], navy["id"]), d
+
+
+def test_the_one_shirt_that_pairs_is_found_however_many_come_first():
+    """Codex review, 2026-12-27: three shirts banned with the derbies, tried ahead of the fourth."""
+    shirts = [g(61 + k, "base", f"shirt {k}", "shirt", 2, colors=[c])
+              for k, c in enumerate(("blue", "pink", "grey", "white"))]
+    ban = [("shirt", "sneakers"), ("polo", "dress_shoes")]
+    rs = tuple(rules.clean_rules([{"kind": "avoid_pair", "a": {"type": a}, "b": {"type": b}} for a, b in ban]
+                                 + [{"kind": "avoid_pair", "a": {"type": "shirt", "color": s["colors"][0]},
+                                     "b": {"type": "dress_shoes"}} for s in shirts[1:]]))
+    assert len(rs) == 5
+    closet = [POLO, *shirts, WOOL, SNEAK, DERBY]
+    w = tripplan._weather(day(DAYS[0]["date"], 16, 21))
+    full = check.Day.of(w, pk._index(closet), pk.Prefs(rules=rs, look=tripplan._look(INTERVIEW, "man", 0.0)))
+    office = funnel.Outfit({"base": POLO["id"], "bottoms": WOOL["id"], "footwear": SNEAK["id"]}, 0.0, [], ("base",))
+    d = smarten.smartest(office, closet, set(), full, False).picks
+    assert (d["base"], d["footwear"]) == (shirts[0]["id"], DERBY["id"]), d
+
+
+def test_a_smarter_sweater_brings_a_shirt_as_smart_as_the_old_one():
+    """The other way round: the companion is the earlier slot (the top)."""
+    fine = g(65, "mid", "black cashmere sweater", "sweater", 3, level=4, colors=["black"])
+    plain = g(66, "mid", "grey crew-neck sweater", "sweater", 3, colors=["grey"])
+    rs = tuple(rules.clean_rules([{"kind": "avoid_pair", "a": {"type": "shirt", "color": "white"},
+                                   "b": {"type": "sweater", "color": "black"}}]))
+    assert rs
+    white = g(67, "base", "white shirt", "shirt", 2, colors=["white"])
+    blue = g(68, "base", "blue shirt", "shirt", 2, colors=["blue"])
+    assert smarten.smartness(white, "base") == smarten.smartness(blue, "base")
+    closet = [white, blue, plain, fine, COAT, WOOL, DERBY]
+    w = tripplan._weather(COLD[0])
+    full = check.Day.of(w, pk._index(closet), pk.Prefs(rules=rs, look=tripplan._look(INTERVIEW, "man", 0.0)))
+    office = funnel.Outfit({"base": white["id"], "mid": plain["id"], "outer": COAT["id"], "bottoms": WOOL["id"],
+                            "footwear": DERBY["id"]}, 0.0, [], ("base", "mid", "outer"))
+    d = smarten.smartest(office, closet, set(), full, False).picks
+    assert (d["base"], d["mid"]) == (blue["id"], fine["id"]), d

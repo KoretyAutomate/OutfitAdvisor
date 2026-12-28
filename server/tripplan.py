@@ -60,7 +60,7 @@ REPEATS = ("base", "mid", "bottoms")
 # the same slot has another (user, 2026-12-27: an interview in a polo and sneakers, the
 # button-up and the boots packed).
 CASUAL_KINDS = {"base": frozenset({"polo", "t_shirt", "tank"}), "footwear": frozenset({"sneakers"})}
-COMFORT = (0, 1, 4, 5)   # _short's bare, hard, cold on board, wet feet
+COMFORT = (0, 1, 2, 5, 6)   # _short's bare, hard, topless, cold on board, wet feet
 # A day of travel alone is relaxed (user, 2026-12-27: "Transit day doesn't need to be
 # formal"): the button-up makes way for a tee or a polo where one is owned.
 DRESSY_KINDS = {"base": frozenset({"shirt", "blouse"})}
@@ -235,7 +235,8 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     against the WHOLE wardrobe — a search of the suitcase alone cannot see the boots
     at home and calls its mesh pair fine (Codex review, 2026-12-26); then the rest of
     the weather tier (out of season, no knit under the coat: rank[0], [3]), the layers
-    short of the day ([6]), and yesterday's shirt or sweater again."""
+    short of the day ([6]), and yesterday's shirt or sweater again. No shirt or tee where
+    one could go comes right after the hard issues."""
     at_level, by_id, dry_owned, full, yesterday, cabin = ctx
     # The daily check against EVERYTHING they own: what a search of the suitcase calls an
     # unavoidable gap — no knit, summer legs, no snow boots — is a hard issue when home
@@ -259,7 +260,12 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     # A cardigan worn as the outer layer is knitwear seen all day, a coat is not (Codex review).
     shown = [s for s in (*REPEATS, "outer") if s != "outer" or not coat]
     repeat = sum(o.picks.get(s) in yesterday for s in shown)
-    return _bare(o.picks, by_id), hard, below, depth, cold_seat, wet, o.rank[0], o.rank[3], o.rank[6], repeat
+    # No shirt or tee while one at home could go: a sweater straight over the undershirt
+    # is the trip's own making — a relaxed travel day sets the shirts aside, and the
+    # daily advice puts a top under it (user, 2026-12-27: "What even happened to the
+    # standard rule?"). After the hard issues: a top that breaks a rule is no fix.
+    topless = not o.picks.get("base") and full.owns_for("base", o.picks)
+    return _bare(o.picks, by_id), hard, topless, below, depth, cold_seat, wet, o.rank[0], o.rank[3], o.rank[6], repeat
 
 
 def _cold_on_board(picks: dict, cabin: "check.Day", by_id: dict) -> bool:
@@ -309,7 +315,7 @@ def _event(need: Need) -> bool:
     return bool(need.why) or need.occasion == "office"
 
 
-def _at_level(items: list[dict], need: Need, wet: bool = False) -> list[dict]:
+def _at_level(items: list[dict], need: Need, wet: bool = False, packed: set | frozenset | None = None) -> list[dict]:
     """On a day held to a level, each visible ROLE keeps only the garments at the
     event's level (funnel.band at its narrowest) where any can play it, else those a
     step below, else all of them — the daily search puts a knit under the coat before
@@ -318,7 +324,9 @@ def _at_level(items: list[dict], need: Need, wet: bool = False) -> list[dict]:
     review, 2026-12-26). A garment keeps the roles it qualifies for and is dropped when
     none is left; no shirt is a 4, so the shirts stay. Elsewhere, everything."""
     if need.why == (TRAVEL[2],):
-        return _make_way(items, DRESSY_KINDS, lambda i: True)
+        # Only for a relaxed top in the suitcase: a tee fetched from home to stand in for
+        # the packed shirts is suitcase room spent on taste.
+        return _make_way(items, DRESSY_KINDS, lambda i: packed is None or i["id"] in packed)
     if not _event(need):
         return items
 
@@ -379,7 +387,7 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     (_short) and only if it does strictly better — never for taste alone, or a second
     coat goes "for travel". On an event day, both at the event's level first."""
     best = None
-    top = _at_level(wearable, need, garment.wet(w))
+    top = _at_level(wearable, need, garment.wet(w), packed)
     dry_owned = garment.wet(w) and any(i["category"] == "footwear" and not garment.wets_through(i) for i in wearable)
     user_rules, gender = ctx[0], ctx[1]
     look = _look(need, gender, time.monotonic())

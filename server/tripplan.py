@@ -29,6 +29,7 @@ import check
 import funnel
 import garment
 import picks as pk
+import planpack
 import smarten
 import style
 from llm import log
@@ -504,9 +505,8 @@ def dress_mornings(days: list[dict], needs: list[Need], items: list[dict], pack:
 
 def mornings(days: list[dict], needs: list[Need], items: list[dict], pack: list[dict], who: tuple,
              budget: tuple) -> tuple[list[dict], str]:
-    """dress_mornings, and the packing text told when it left a coat at home: the text
-    was written before, and must not still say to bring it (Codex review, 2026-12-27).
-    `budget`: (until, the packing text)."""
+    """dress_mornings, the text told of a coat left home (Codex review, 2026-12-27), and on a
+    trip planned whole the list matched to the plan. `budget`: (until, the packing text)."""
     until, text = budget
     by_id = {i["id"]: i for i in items}
 
@@ -515,6 +515,7 @@ def mornings(days: list[dict], needs: list[Need], items: list[dict], pack: list[
     before = coats()
     plan = dress_mornings(days, needs, items, pack, who, until)
     kept, left = coats(), [p["label"] for i, p in before.items() if i not in coats()]
+    text = planpack.match(plan, pack, text) if planpack.covers(plan, (who[2:] or [0])[0]) else text
     if left and kept and text:
         text = (f"• One coat for this trip: {next(iter(kept.values()))['label']}. "
                 f"Left at home: {', '.join(left)}.\n{text}")

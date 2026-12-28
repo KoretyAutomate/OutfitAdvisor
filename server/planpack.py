@@ -72,4 +72,8 @@ def match(plan: list[dict], pack: list[dict], text: str | None, by_id: dict) -> 
     if left:
         lines.append("• Left at home, worn on none of them: "
                      + ", ".join(str(p.get("label") or "an item") for p in left) + ".")
+    # A top pictured on more mornings than there are copies: the wardrobe's shortfall check
+    # counts what is owned, not what the plan repeats, so it is said here (Codex review).
+    lines += [f"• {p['label']} is pictured on {as_top[p['id']]} mornings and you have {p['qty']}: "
+              "wear it again or wash it." for p in pack if p["id"] in as_top and as_top[p["id"]] > p["qty"]]
     return "\n".join(lines)

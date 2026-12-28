@@ -77,6 +77,19 @@ def test_a_shirt_filed_as_a_mid_layer_worn_as_the_top_packs_a_copy_a_morning():
     assert {p["id"]: p["qty"] for p in pack}[OXFORD["id"]] == 1
 
 
+def test_a_top_pictured_more_often_than_owned_is_said_to_be_worn_again():
+    """One tee, pictured on two mornings: one packs, and the text says so — the shortfall
+    check counts the wardrobe, not the plan, and stays quiet (Codex review)."""
+    plan = [*PLAN, morning("d3", {"base": TEE["id"], "bottoms": CHINOS["id"], "footwear": SNEAK["id"]})]
+    pack = pack_of(TEE, OXFORD, KNIT, CHINOS, SNEAK, COAT)
+    text = planpack.match(plan, pack, "x", by_id({**TEE, "availableCount": 1}))
+    assert f"• {TEE['label']} is pictured on 2 mornings and you have 1: wear it again or wash it." in text, text
+    # Owned twice: two pack, nothing to say.
+    pack = pack_of(TEE, OXFORD, KNIT, CHINOS, SNEAK, COAT)
+    text = planpack.match(plan, pack, "x", by_id({**TEE, "availableCount": 2}))
+    assert "wear it again" not in text, text
+
+
 def test_underwear_socks_and_accessories_stay_as_the_list_has_them():
     pack = [*pack_of(TEE, OXFORD, KNIT, CHINOS, SNEAK, COAT), {**pack_of(UNDER)[0], "qty": 3},
             {**pack_of(SOCKS)[0], "qty": 4}, *pack_of(SCARF)]
@@ -183,6 +196,7 @@ def test_through_packing_a_two_style_holiday_without_events_keeps_its_list(monke
         ids = [{"id": f"p{k + 1}", "qty": 1, "why": "x"} for k in range(len(CLOSET))]
         return json.dumps({"pack": ids, "gaps": [], "bullets": ["All of it"], "tip": "x"})
     monkeypatch.setattr(llm, "_chat", pack_everything)
-    d = client.post("/packing", json=_body(type="vacation", styles=["casual", "smart"], occasions=[], travelKm=5)).json()
+    body = _body(type="vacation", styles=["casual", "smart"], occasions=[], travelKm=5)
+    d = client.post("/packing", json=body).json()
     assert len(d["plan"]) == 3, d["plan"]
     assert "mornings pictured" not in d["packing_text"] and "All of it" in d["packing_text"]

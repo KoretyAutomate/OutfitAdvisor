@@ -62,11 +62,15 @@ def smartest(o, wearable: list[dict], packed: set, full: "check.Day", wet: bool,
     ctx = funnel.Ctx(full, 3, relaxed=frozenset(o.relaxed))
     belts = [None, *(i["id"] for i in wearable if "belt" in _roles(i))]
 
-    def cost(p: dict) -> tuple[bool, int, int]:
+    def cost(p: dict) -> tuple[int, int, int]:
+        """What the morning goes without (a top, legs — a dress is legs; Codex review:
+        a blouse for the dress left them bare), then hard issues, then any issues."""
         found = check.issues(p, full)
         mid = by_id.get(p.get("mid") or "") or {}
+        onepiece = (by_id.get(p.get("base") or "") or {}).get("group") == "onepiece"
         topless = not p.get("base") and (not mid or mid.get("type") in OPEN_FRONT)
-        return topless, len(check.hard(found)), len(found)
+        bare = topless + (not p.get("bottoms") and not onepiece)
+        return bare, len(check.hard(found)), len(found)
 
     def fitted(p: dict) -> dict | None:
         """These picks, or with a belt that goes; None where nothing makes them pair."""
@@ -92,6 +96,8 @@ def smartest(o, wearable: list[dict], packed: set, full: "check.Day", wet: bool,
         """The first change that leaves the morning no worse: one garment, else two."""
         for slot in SLOTS:
             for i in better(p, slot):
+                if time.monotonic() >= until:
+                    return None
                 if (t := fitted({**p, slot: i["id"]})) is not None and (c := cost(t)) <= now:
                     return t, c
         for a, b in itertools.permutations(SLOTS, 2):

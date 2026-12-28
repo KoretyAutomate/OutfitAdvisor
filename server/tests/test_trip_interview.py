@@ -152,3 +152,25 @@ def test_a_smarter_sweater_brings_a_shirt_as_smart_as_the_old_one():
                             "footwear": DERBY["id"]}, 0.0, [], ("base", "mid", "outer"))
     d = smarten.smartest(office, closet, set(), full, False).picks
     assert (d["base"], d["mid"]) == (blue["id"], fine["id"]), d
+
+
+def test_a_dress_is_not_swapped_for_a_blouse_that_leaves_the_legs_bare():
+    """Codex review, 2026-12-27: no skirt or trousers owned, the dress is the legs."""
+    dress = g(69, "base", "navy knit dress", "dress", 3, group="onepiece")
+    blouse = g(70, "base", "white silk blouse", "blouse", 2, level=4)
+    closet = [dress, blouse, DERBY]
+    w = tripplan._weather(day(DAYS[0]["date"], 23, 27))
+    full = check.Day.of(w, pk._index(closet), pk.Prefs(look=tripplan._look(INTERVIEW, "woman", 0.0)))
+    office = funnel.Outfit({"base": dress["id"], "footwear": DERBY["id"]}, 0.0, [], ("base",))
+    assert smarten.smartness(blouse, "base") > smarten.smartness(dress, "base")
+    assert smarten.smartest(office, closet, set(), full, False).picks["base"] == dress["id"]
+
+
+def test_past_the_deadline_nothing_is_swapped():
+    """Codex review, 2026-12-27: the plan's time is shared; past it the office day stands."""
+    closet = [POLO, OXFORD, WOOL, SNEAK, DERBY]
+    w = tripplan._weather(day(DAYS[0]["date"], 16, 21))
+    full = check.Day.of(w, pk._index(closet), pk.Prefs(look=tripplan._look(INTERVIEW, "man", 0.0)))
+    office = funnel.Outfit({"base": POLO["id"], "bottoms": WOOL["id"], "footwear": SNEAK["id"]}, 0.0, [], ("base",))
+    assert smarten.smartest(office, closet, set(), full, False, until=0.0).picks == office.picks
+    assert smarten.smartest(office, closet, set(), full, False).picks != office.picks

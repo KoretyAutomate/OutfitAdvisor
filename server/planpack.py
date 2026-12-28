@@ -40,7 +40,7 @@ def _qty(p: dict, mornings: int, by_id: dict) -> int:
     shoes or a coat worn twice are still one."""
     if p["category"] != "base":
         return 1
-    return max(1, min(mornings, int((by_id.get(p["id"]) or {}).get("availableCount") or 1)))
+    return min(mornings, int((by_id.get(p["id"]) or {}).get("availableCount") or 1))
 
 
 def match(plan: list[dict], pack: list[dict], text: str | None, by_id: dict) -> str | None:

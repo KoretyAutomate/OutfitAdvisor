@@ -29,6 +29,7 @@ import check
 import funnel
 import garment
 import picks as pk
+import smarten
 import style
 from llm import log
 from vocab import CATEGORIES, NON_SLOT_TYPES
@@ -59,7 +60,7 @@ REPEATS = ("base", "mid", "bottoms")
 # calls a polo a 3 like a button-up, leather sneakers a 3 like chukkas): left out where
 # the same slot has another (user, 2026-12-27: an interview in a polo and sneakers, the
 # button-up and the boots packed).
-CASUAL_KINDS = {"base": frozenset({"polo", "t_shirt", "tank"}), "footwear": frozenset({"sneakers"})}
+CASUAL_KINDS = smarten.CASUAL
 COMFORT = (0, 1, 2, 5, 6)   # _short's bare, hard, topless, cold on board, wet feet
 # A day of travel alone is relaxed (user, 2026-12-27: "Transit day doesn't need to be
 # formal"): the button-up makes way for a tee or a polo where one is owned.
@@ -387,6 +388,9 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     (_short) and only if it does strictly better — never for taste alone, or a second
     coat goes "for travel". On an event day, both at the event's level first."""
     best = None
+    # An interview is the office day at its smartest, no layer added (user, 2026-12-27; smarten.py).
+    smart = need.occasion == "office" and need.level > KINDS["work"][0]
+    need = Need(KINDS["work"][0], "office", need.why, need.travel) if smart else need
     top = _at_level(wearable, need, garment.wet(w), packed)
     dry_owned = garment.wet(w) and any(i["category"] == "footwear" and not garment.wets_through(i) for i in wearable)
     user_rules, gender = ctx[0], ctx[1]
@@ -414,8 +418,8 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
                 if best is None or _short(o, need, judge) < _short(best, need, judge):
                     best = o
             if best is not None and not any(_short(best, need, judge)):
-                return best
-    return best
+                return smarten.smartest(best, wearable, packed, full, garment.wet(w)) if smart else best
+    return smarten.smartest(best, wearable, packed, full, garment.wet(w)) if smart and best else best
 
 
 def _searchable(items: list[dict], need: Need) -> list[dict]:

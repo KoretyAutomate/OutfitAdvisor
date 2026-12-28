@@ -16,7 +16,6 @@ const path = require("path");
 const { JSDOM } = require("jsdom");
 
 const HTML = path.join(__dirname, "..", "www", "index.html");
-const DAY = 86400000;
 let passed = 0, failed = 0;
 const check = (name, cond, detail = "") => {
   if (cond) { passed++; console.log(`[PASS] ${name}`); }
@@ -53,10 +52,14 @@ const PACKED = [["oxford", 1], ["polo", 1], ["tee", 2], ["knit", 1], ["cardigan"
   await w.eval("appReady");
   const ev = (code) => w.eval(code);
   const evj = (expr) => JSON.parse(w.eval(`JSON.stringify(${expr})`));
-  const now = Date.now();
-  ev(`closet=${JSON.stringify(CLOSET)}; wearLog=[{itemId:"henley",wornAt:${now - DAY}}]; lastWorn={}; lastRes=null;
-      trips=[{id:"trp-1",start:"${iso(now)}",end:"${iso(now + 2 * DAY)}",lat:0,lon:0,place:"Somewhere",
-              type:"business",styles:["smart"],notifyDays:2,packedAt:${now - DAY},
+  // A frozen clock, stepped by calendar days: 24 hours from 00:30 on a clock-change night
+  // is still the same date (Codex review).
+  const at = (days, h) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(h, 0, 0, 0); return d.getTime(); };
+  const now = at(0, 12);
+  w.Date.now = () => now;
+  ev(`closet=${JSON.stringify(CLOSET)}; wearLog=[{itemId:"henley",wornAt:${at(-1, 12)}}]; lastWorn={}; lastRes=null;
+      trips=[{id:"trp-1",start:"${iso(now)}",end:"${iso(at(2, 12))}",lat:0,lon:0,place:"Somewhere",
+              type:"business",styles:["smart"],notifyDays:2,packedAt:${at(-1, 12)},
               packed:${JSON.stringify(PACKED.map(([id, qty]) => ({id, qty})))}}];`);
   check("the trip is under way", ev("!!tripInProgress()"));
 
@@ -67,8 +70,7 @@ const PACKED = [["oxford", 1], ["polo", 1], ["tee", 2], ["knit", 1], ["cardigan"
     evj("wearLog"));
 
   // Tomorrow at 05:00, when the push fires.
-  const tomorrow = new Date(now + DAY); tomorrow.setHours(5, 0, 0, 0);
-  const realNow = w.Date.now;
+  const tomorrow = new Date(at(1, 5));
   w.Date.now = () => tomorrow.getTime();
   const ids = evj("closetPayload().map(i=>i.id)").sort();
   check("tomorrow: only the suitcase, without what was worn and washes",
@@ -91,7 +93,6 @@ const PACKED = [["oxford", 1], ["polo", 1], ["tee", 2], ["knit", 1], ["cardigan"
     ["oxford", "knit", "chinos"].every(id => pending[id] && Math.min(...pending[id]) > tomorrow.getTime()), pending);
   check("nothing left at home reaches the push", ![...sent, ...Object.keys(pending)].some(id =>
     ["blazer", "loafers", "henley"].includes(id)), [sent, Object.keys(pending)]);
-  w.Date.now = realNow;
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

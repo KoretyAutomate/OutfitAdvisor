@@ -2977,6 +2977,9 @@ function byKind(items){
   return order.map(t=>[t,items.filter(i=>kind(i)===t)]).filter(([,m])=>m.length);
 }
 async function renderCloset(){
+  // The trip card shows the suitcase's tiles from the same closet and wear log: whatever
+  // redraws the closet (a save, a wear from the notification, a resume) redraws it too.
+  renderTrips();
   const g=$("closetGrid");
   const info=$("closetInfo");
   if(!closet.length){ g.innerHTML=""; info.style.display="none"; return; }
@@ -4997,10 +5000,12 @@ function packedOverview(trip,away){
   const parts=CATS.filter(c=>groups.has(c)).map(c=>{
     const tiles=groups.get(c).map(([it,qty])=>{
       const a=away?Math.max(0,qty-activeWears(it.id)):qty;
+      // As the closet says it: washed and not yet dry is "drying", not "wash" (Codex review).
       return `<div class="item${a===0?" out":""}" data-pk="${esc(it.id)}">
         <div class="ph">${CAT_ICON[it.category]||GARMENT.tee}</div>
         ${qty>1||a<qty?`<span class="cnt">${a}/${qty}</span>`:""}
-        ${a<qty?`<span class="dirty" title="worn on this trip">wash</span>`:""}
+        ${a<qty?(dryingWears(it.id)?`<span class="dirty" title="washed — drying">drying</span>`
+          :`<span class="dirty" title="worn on this trip">wash</span>`):""}
         <div class="nm">${esc(it.label)}</div></div>`;
     }).join("");
     return `<div class="pkGroup"><div class="subHead"><span class="st">${esc(LABELS[c]||c)}</span><span class="sc">${groups.get(c).length}</span></div>

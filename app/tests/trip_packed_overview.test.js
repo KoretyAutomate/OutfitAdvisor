@@ -66,7 +66,24 @@ const CLOSET = [
     !doc.querySelector('[data-trip="trp-2"] .tripPacked') &&
     /tap for your packing list/.test(doc.querySelector('[data-trip="trp-2"]').textContent));
 
+  // Washed and drying says so, as the closet does (Codex review).
+  ev(`wearLog=[{itemId:"oxford",wornAt:Date.now()-7200000,washedAt:Date.now()-3600000}]; laundry.dryHours=12;
+      renderTrips();`);
+  const drying = doc.querySelector('[data-trip="trp-1"] .tripPacked .item[data-pk="oxford"]');
+  check("washed and not yet dry reads 'drying', not 'wash'", /drying/.test(drying.textContent) &&
+    !/\bwash\b/.test(drying.textContent), drying.outerHTML);
+
+  // Logging a wear redraws the card through the closet's own save (Codex review).
+  ev(`wearLog=[]; renderTrips();`);
+  check("clean again", !doc.querySelector('[data-trip="trp-1"] .item[data-pk="knit"] .dirty'));
+  ev(`logWear("knit")`);
+  await ev("saveCloset()");
+  const knit = doc.querySelector('[data-trip="trp-1"] .tripPacked .item[data-pk="knit"]');
+  check("a wear saved shows on the card without reopening it", /wash/.test(knit.textContent) &&
+    knit.classList.contains("out"), knit.outerHTML);
+
   // Before leaving, a wear at home is not the suitcase's: the count is what was packed.
+  ev(`wearLog=[{itemId:"oxford",wornAt:Date.now()-3600000}];`);
   ev(`trips[0].start="${iso(1)}"; renderTrips();`);
   const before = doc.querySelector('[data-trip="trp-1"] .tripPacked .item[data-pk="oxford"]');
   check("before the trip, the tile shows what was packed", !before.querySelector(".cnt") &&

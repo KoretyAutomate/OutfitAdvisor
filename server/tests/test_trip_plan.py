@@ -348,10 +348,14 @@ def test_a_level_5_jacket_is_found_on_a_mild_event_day():
     review, 2026-12-26)."""
     tux = g(80, "mid", "black dinner jacket", "blazer", 3, group="outerwear", level=5)
     closet = [OXFORD, tux, WOOL, DERBY]
-    for lvl, why in ((4, "an interview"), (5, "a formal event")):
-        d = plan(pack_of(*closet), [need(lvl, "office" if lvl == 4 else "", (why,))], closet=closet,
-                 days=[day("2027-01-11", 18, 22)])[0]["picks"]
-        assert d["mid"] == tux["id"] and d["base"] == OXFORD["id"], (lvl, d)
+    d = plan(pack_of(*closet), [need(5, "", ("a formal event",))], closet=closet,
+             days=[day("2027-01-11", 18, 22)])[0]["picks"]
+    assert d["mid"] == tux["id"] and d["base"] == OXFORD["id"], d
+    # An interview is the office day made smart, no layer added (user, 2026-12-27): the
+    # office day wears no jacket on a mild day, so the interview wears none either.
+    d = plan(pack_of(*closet), [need(4, "office", ("an interview",))], closet=closet,
+             days=[day("2027-01-11", 18, 22)])[0]["picks"]
+    assert d["mid"] is None and d["base"] == OXFORD["id"], d
 
 
 def test_below_the_level_counts_depth_even_where_the_whole_slot_was_let_in():

@@ -29,6 +29,7 @@ import check
 import funnel
 import garment
 import picks as pk
+import smarten
 import style
 from llm import log
 from vocab import CATEGORIES, NON_SLOT_TYPES
@@ -59,7 +60,7 @@ REPEATS = ("base", "mid", "bottoms")
 # calls a polo a 3 like a button-up, leather sneakers a 3 like chukkas): left out where
 # the same slot has another (user, 2026-12-27: an interview in a polo and sneakers, the
 # button-up and the boots packed).
-CASUAL_KINDS = {"base": frozenset({"polo", "t_shirt", "tank"}), "footwear": frozenset({"sneakers"})}
+CASUAL_KINDS = smarten.CASUAL
 COMFORT = (0, 1, 2, 5, 6)   # _short's bare, hard, topless, cold on board, wet feet
 # A day of travel alone is relaxed (user, 2026-12-27: "Transit day doesn't need to be
 # formal"): the button-up makes way for a tee or a polo where one is owned.
@@ -235,9 +236,9 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     against the WHOLE wardrobe — a search of the suitcase alone cannot see the boots
     at home and calls its mesh pair fine (Codex review, 2026-12-26); then the rest of
     the weather tier (out of season, no knit under the coat: rank[0], [3]), the layers
-    short of the day ([6]), and yesterday's shirt or sweater again. No shirt or tee where
-    one could go comes right after the hard issues."""
-    at_level, by_id, dry_owned, full, yesterday, cabin = ctx
+    short of the day ([6]), and yesterday's shirt or sweater again, then any earlier
+    day's. No shirt or tee where one could go comes right after the hard issues."""
+    at_level, by_id, dry_owned, full, ago, cabin = ctx
     # The daily check against EVERYTHING they own: what a search of the suitcase calls an
     # unavoidable gap — no knit, summer legs, no snow boots — is a hard issue when home
     # has the answer (Codex review, 2026-12-26; the search's last resort even serves
@@ -259,13 +260,17 @@ def _short(o: "funnel.Outfit", need: Need, ctx: tuple) -> tuple:
     # 2026-12-27: "Why is the sweater the same for all of the days?").
     # A cardigan worn as the outer layer is knitwear seen all day, a coat is not (Codex review).
     shown = [s for s in (*REPEATS, "outer") if s != "outer" or not coat]
-    repeat = sum(o.picks.get(s) in yesterday for s in shown)
+    repeat = sum(ago.get(o.picks.get(s)) == 1 for s in shown)
+    # Then any earlier morning's (user, 2026-12-27: "Make sure the same outfit is not
+    # recommended twice" — the first travel day's outfit again on the last).
+    again = sum(o.picks.get(s) in ago for s in shown)
     # No shirt or tee while one at home could go: a sweater straight over the undershirt
     # is the trip's own making — a relaxed travel day sets the shirts aside, and the
     # daily advice puts a top under it (user, 2026-12-27: "What even happened to the
     # standard rule?"). After the hard issues: a top that breaks a rule is no fix.
     topless = not o.picks.get("base") and full.owns_for("base", o.picks)
-    return _bare(o.picks, by_id), hard, topless, below, depth, cold_seat, wet, o.rank[0], o.rank[3], o.rank[6], repeat
+    return (_bare(o.picks, by_id), hard, topless, below, depth, cold_seat, wet, o.rank[0], o.rank[3], o.rank[6],
+            repeat, again)
 
 
 def _cold_on_board(picks: dict, cabin: "check.Day", by_id: dict) -> bool:
@@ -387,15 +392,18 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
     (_short) and only if it does strictly better — never for taste alone, or a second
     coat goes "for travel". On an event day, both at the event's level first."""
     best = None
+    # An interview is the office day at its smartest, no layer added (user, 2026-12-27; smarten.py).
+    smart = need.occasion == "office" and need.level > KINDS["work"][0]
+    need = Need(KINDS["work"][0], "office", need.why, need.travel) if smart else need
     top = _at_level(wearable, need, garment.wet(w), packed)
     dry_owned = garment.wet(w) and any(i["category"] == "footwear" and not garment.wets_through(i) for i in wearable)
     user_rules, gender = ctx[0], ctx[1]
     look = _look(need, gender, time.monotonic())
     full = check.Day.of(w, pk._index(wearable), pk.Prefs(rules=tuple(user_rules), look=look))
-    yesterday = frozenset(i for i, n in ctx[2].items() if n == 1)
     cabin = None if not need.travel else check.Day.of(_cabin_weather(w), pk._index(wearable),
                                                       pk.Prefs(rules=tuple(user_rules), look=look))
-    judge = (_allowed(top), {i["id"]: i for i in wearable}, dry_owned, full, yesterday, cabin)
+    judge = (_allowed(top), {i["id"]: i for i in wearable}, dry_owned, full, ctx[2], cabin)
+    morning = smarten.Morning(garment.wet(w), *ctx[2:4])
     # The suitcase; then it plus the shirts and sweaters at home, where a repeat is
     # mended without bringing trousers and shoes along; then the whole closet.
     for pool in _distinct([top, wearable]):
@@ -414,8 +422,8 @@ def _dress(w: dict, wearable: list[dict], packed: set, need: Need, ctx: tuple) -
                 if best is None or _short(o, need, judge) < _short(best, need, judge):
                     best = o
             if best is not None and not any(_short(best, need, judge)):
-                return best
-    return best
+                return smarten.smartest(best, wearable, packed, full, morning) if smart else best
+    return smarten.smartest(best, wearable, packed, full, morning) if smart and best else best
 
 
 def _searchable(items: list[dict], need: Need) -> list[dict]:
@@ -530,9 +538,9 @@ def _trip_coat(days: list[dict], needs: list[Need], wearable: list[dict], packed
 
     by_id = {i["id"]: i for i in wearable}
 
-    def trial(c: str) -> tuple[int, dict] | None:
+    def trial(c: str) -> tuple[tuple[int, int], dict] | None:
         # Dressed in order with rotation, as the plan is: its mornings may be served.
-        n, outs, ago = 0, {}, dict[str, int]()
+        n, outs, ago, smart = 0, {}, dict[str, int](), 0
         for k, (d, need) in enumerate(zip(days, needs, strict=False)):
             w = _weather(d, need.travel)
             o = _dress(w, _one_coat(wearable, c), packed, need, (user_rules, gender, ago, until))
@@ -545,8 +553,10 @@ def _trip_coat(days: list[dict], needs: list[Need], wearable: list[dict], packed
             cabin = need.travel and _cold_on_board(o.picks, check.Day.of(_cabin_weather(w), pk._index(wearable),
                                                                          prefs), by_id)
             n, outs[k] = n + len(check.hard(check.issues(o.picks, full))) + cabin, o
+            # Then how smart the interview looks: its coat is the trip's (smarten.shown_level).
+            smart -= smarten.shown_level(o.picks, by_id) if need.level > KINDS["work"][0] else 0
             ago = {**{i: v + 1 for i, v in ago.items()}, **{v: 1 for v in o.picks.values() if v}}
-        return n, outs
+        return (n, smart), outs
     done = [(r[0], i, c, r[1]) for i, c in enumerate(cands[:MAX_COATS]) if (r := trial(c)) is not None]
     if not done:
         return None, {}

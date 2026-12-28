@@ -34,6 +34,15 @@ def _shown(p: dict, by_id: dict) -> bool:
     return p["category"] in SHOWN and (by_id.get(p["id"]) or {}).get("type") not in NON_SLOT_TYPES
 
 
+def _qty(p: dict, mornings: int, by_id: dict) -> int:
+    """A top is clean each morning it is worn: one copy a morning, as many as are owned
+    (Codex review: four of one tee, worn every day, cut to one). Trousers, a sweater,
+    shoes or a coat worn twice are still one."""
+    if p["category"] != "base":
+        return 1
+    return max(1, min(mornings, int((by_id.get(p["id"]) or {}).get("availableCount") or 1)))
+
+
 def match(plan: list[dict], pack: list[dict], text: str | None, by_id: dict) -> str | None:
     """Repair `pack` in place to the plan's garments; returns the packing text rewritten to
     say so, since its bullets were written for the list before (tripplan.mornings adds
@@ -43,9 +52,8 @@ def match(plan: list[dict], pack: list[dict], text: str | None, by_id: dict) -> 
         for iid in dict.fromkeys(v for v in (day.get("picks") or {}).values() if v):
             worn.setdefault(iid, []).append(day)
     left = [p for p in pack if _shown(p, by_id) and p["id"] not in worn]
-    # One of each worn garment: the same shirt on two mornings is still one shirt.
-    pack[:] = [{**p, "qty": 1, "why": _why(worn[p["id"]])} if _shown(p, by_id) else p
-               for p in pack if p not in left]
+    pack[:] = [{**p, "qty": _qty(p, len(worn[p["id"]]), by_id), "why": _why(worn[p["id"]])}
+               if _shown(p, by_id) else p for p in pack if p not in left]
     if not text:
         return text
     # The model's bullets, the top-up line and its tip name the garments the list had before

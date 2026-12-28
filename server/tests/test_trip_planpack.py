@@ -49,6 +49,21 @@ def test_what_is_worn_says_for_which_days_and_counts_once():
     assert planpack.match(PLAN, pack, None, by_id()) is None and planpack.match(PLAN, pack, "", by_id()) == ""
 
 
+def test_a_top_worn_on_two_mornings_packs_a_clean_copy_for_each():
+    tees = {**TEE, "availableCount": 4}
+    plan = [*PLAN, morning("d3", {"base": TEE["id"], "bottoms": CHINOS["id"], "footwear": SNEAK["id"]})]
+    pack = [{**p, "qty": 4} for p in pack_of(TEE, OXFORD, KNIT, CHINOS, SNEAK, COAT)]
+    planpack.match(plan, pack, "x", by_id(tees))
+    qty = {p["id"]: p["qty"] for p in pack}
+    assert qty[TEE["id"]] == 2 and qty[OXFORD["id"]] == 1 and qty[CHINOS["id"]] == 1, qty
+    # Only as many as are owned: one tee, worn twice, is one (it is washed or worn again).
+    planpack.match(plan, pack, "x", by_id({**TEE, "availableCount": 1}))
+    assert {p["id"]: p["qty"] for p in pack}[TEE["id"]] == 1
+    # A count gone to nothing since (all in the wash) still packs the one pictured.
+    planpack.match(plan, pack, "x", by_id({**TEE, "availableCount": 0}))
+    assert {p["id"]: p["qty"] for p in pack}[TEE["id"]] == 1
+
+
 def test_underwear_socks_and_accessories_stay_as_the_list_has_them():
     pack = [*pack_of(TEE, OXFORD, KNIT, CHINOS, SNEAK, COAT), {**pack_of(UNDER)[0], "qty": 3},
             {**pack_of(SOCKS)[0], "qty": 4}, *pack_of(SCARF)]

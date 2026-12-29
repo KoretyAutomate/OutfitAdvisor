@@ -1,0 +1,167 @@
+/**
+ * outfit_log_add_day.test.js — "I need ability to add what I wore on the day I don't
+ * have a log" (user, 2026-12-29).
+ *
+ * Pinned:
+ *   - "Add a day you didn't log" opens on the latest day missing, yesterday at most,
+ *     90 days back at least; the kind of day follows the office days;
+ *   - saving looks up THAT day's weather where they were (a trip that covers it, else
+ *     home, else the advice's place) and logs the raw felt 08-19 coldest / warmest
+ *     hour, rain and wind; every line is their own pick;
+ *   - the entry reaches the push snapshot; nothing goes to the laundry;
+ *   - refused: a day already logged, today, a day past the window, nothing picked,
+ *     one garment twice; a weather failure saves nothing and says why;
+ *   - an earlier day's Edit still works after an add.
+ *
+ * Loads the REAL app/www/index.html in jsdom. Run: npm test
+ */
+const fs = require("fs");
+const path = require("path");
+const { JSDOM } = require("jsdom");
+
+const HTML = path.join(__dirname, "..", "www", "index.html");
+let passed = 0, failed = 0;
+const check = (name, cond, detail = "") => {
+  if (cond) { passed++; console.log(`[PASS] ${name}`); }
+  else { failed++; console.log(`[FAIL] ${name}  ${JSON.stringify(detail)}`); }
+};
+const drain = () => new Promise(r => setTimeout(r, 0));
+const item = (id, label, category) => ({id, label, category, group: category === "bottoms" ? "bottoms" : "tops",
+  type: category === "bottoms" ? "chinos" : "t_shirt", roles: [category], colors: ["navy"], warmth: 2,
+  formality: ["casual"], waterproof: false, count: 2});
+const CLOSET = [item("tee-000001", "navy tee", "base"), item("tee-000002", "grey tee", "base"),
+                item("chino-0001", "beige chinos", "bottoms")];
+
+/* One day of Open-Meteo: air 2° at 08:00 rising 1° an hour; feels 6° colder at 08:00
+   (capped at 4 colder → felt -2), otherwise feels = air. 20:00 is colder still but
+   outside the 08-19 window. */
+function meteo(day) {
+  const time = [], air = [], feel = [];
+  for (let h = 0; h < 24; h++) {
+    time.push(`${day}T${String(h).padStart(2, "0")}:00`);
+    const a = h < 8 ? 0 : h <= 19 ? 2 + (h - 8) : -10;
+    air.push(a); feel.push(h === 8 ? a - 6 : a);
+  }
+  return {timezone: "Europe/Paris", daily: {time: [day], temperature_2m_max: [13], temperature_2m_min: [-10],
+    apparent_temperature_max: [13], apparent_temperature_min: [-10], precipitation_probability_max: [70],
+    wind_speed_10m_max: [9.4], weather_code: [61]},
+    hourly: {time, temperature_2m: air, apparent_temperature: feel}};
+}
+
+(async () => {
+  const w = new JSDOM(fs.readFileSync(HTML, "utf8"), {
+    runScripts: "dangerously", url: "https://localhost/", pretendToBeVisual: true}).window;
+  await w.eval("appReady");
+  const ev = s => w.eval(s);
+  const asked = [];
+  let fail = false;
+  w.fetch = async url => {
+    const u = String(url);
+    if (u.includes("open-meteo.com/v1/forecast")) {
+      asked.push(u);
+      if (fail) return {ok: false, status: 503, json: async () => ({error: true, reason: "overloaded"})};
+      return {ok: true, status: 200, json: async () => meteo(new URL(u).searchParams.get("start_date"))};
+    }
+    return {ok: true, status: 200, json: async () => ({})};
+  };
+  const today = ev("todayISO()");
+  const back = n => ev(`isoAdd(todayISO(),-${n})`);
+  const log = () => JSON.parse(ev("JSON.stringify(outfitLog)"));
+  const err = () => w.document.getElementById("histEditErr").textContent;
+  const shown = () => w.document.getElementById("histEditWrap").classList.contains("show");
+  const save = async () => { await ev("saveHistEdit()"); for (let i = 0; i < 5; i++) await drain(); };
+  await ev(`closet=${JSON.stringify(CLOSET)}; wearLog=[]; lastWorn={}; saveCloset()`);
+  ev(`state.lat=40.7; state.lon=-74.0; home=null; trips=[]`);
+  // Yesterday is logged; the day before is the latest missing.
+  ev(`outfitLog=[{day:${JSON.stringify(back(1))},occasion:"off",temp:5,peak:8,rain:0,wind:1,
+      picks:{base:"tee-000001",bottoms:"chino-0001"},chose:[],at:1}]; saveOutfitLog()`);
+  const d2 = back(2), dow2 = new Date(d2 + "T12:00:00").getDay();
+  ev(`state.officeDays=[${dow2}]`);
+
+  ev("openHistory()");
+  w.document.getElementById("histAdd").click();
+  const day = w.document.getElementById("histAddDay");
+  check("opens the add sheet", shown() && !w.document.getElementById("histAddHead").hidden);
+  check("starts on the latest day not logged", day.value === d2, day.value);
+  check("yesterday is the last day offered", day.max === back(1), day.max);
+  check("90 days back is the first", day.min === back(90), day.min);
+  check("kind of day follows the office days", w.document.getElementById("histAddKind").value === "office");
+  day.value = back(3); day.dispatchEvent(new w.Event("change"));
+  check("kind of day follows the date picked", w.document.getElementById("histAddKind").value !== "office");
+  day.value = d2; day.dispatchEvent(new w.Event("change"));
+
+  // Nothing picked → refused, no weather asked.
+  await save();
+  check("nothing picked is refused", /at least one/.test(err()) && log().length === 1 && !asked.length, err());
+  // One garment twice is refused (the tee in base... and nowhere else can it go — use histDraft).
+  ev(`histDraft.base="tee-000001"; histDraft.mid="tee-000001"`);
+  await save();
+  check("one garment in two places is refused", /one place/.test(err()) && log().length === 1, err());
+  ev(`histDraft.mid=null`);
+
+  // A day already logged is refused.
+  day.value = back(1);
+  await save();
+  check("a day already logged is refused", /already in the list/.test(err()) && log().length === 1, err());
+  day.value = today;
+  await save();
+  check("today is refused", /to yesterday/.test(err()) && log().length === 1, err());
+  day.value = back(91);
+  await save();
+  check("a day past 90 is refused", /to yesterday/.test(err()) && log().length === 1, err());
+
+  // Weather down → nothing saved, the sheet stays with a reason.
+  day.value = d2; fail = true;
+  await save();
+  check("a weather failure saves nothing", log().length === 1 && shown() && err().length > 0, err());
+  fail = false; asked.length = 0;
+
+  // Saved.
+  w.document.getElementById("histAddKind").value = "wfh";
+  ev(`histDraft.bottoms="chino-0001"`);
+  await save();
+  const e = log().find(x => x.day === d2);
+  check("the day is added and the sheet closes", !!e && !shown(), {e, err: err()});
+  check("asked for that day's weather", asked.length === 1 && asked[0].includes(`start_date=${d2}&end_date=${d2}`)
+    && !asked[0].includes("forecast_days"), asked);
+  check("at the advice's place when there is no trip or home", asked[0].includes("latitude=40.7"), asked[0]);
+  check("temp is the coldest felt hour 08-19", e && e.temp === -2, e && e.temp);
+  check("peak is the warmest felt hour 08-19", e && e.peak === 13, e && e.peak);
+  check("rain and wind come with it", e && e.rain === 70 && e.wind === 9, e);
+  check("the kind of day picked is kept", e && e.occasion === "wfh", e && e.occasion);
+  check("the outfit is kept", e && e.picks.base === "tee-000001" && e.picks.bottoms === "chino-0001", e);
+  check("every line is their own pick", e && JSON.stringify(e.chose) === '["base","bottoms"]', e && e.chose);
+  check("the log stays in day order", JSON.stringify(log().map(x => x.day)) === JSON.stringify([d2, back(1)]));
+  check("nothing goes to the laundry", ev("wearLog.length") === 0);
+  const push = JSON.parse(await ev(`prefGet("oa.pushPayload","null")`) || "null");
+  check("the push snapshot carries the added day",
+    !!push && JSON.stringify(push).includes(d2), push && Object.keys(push));
+  check("listed in What I wore", w.document.querySelector(`[data-hday="${d2}"]`) !== null);
+
+  // A trip covering the day: its place; otherwise home.
+  const d5 = back(5), d6 = back(6);
+  ev(`trips=[{id:"trp-1",title:"Away",start:${JSON.stringify(d5)},end:${JSON.stringify(d5)},lat:35.68,lon:139.69}];
+      home={label:"Home",lat:51.5,lon:-0.12}`);
+  for (const d of [d5, d6]) {
+    ev("openHistAdd()");
+    w.document.getElementById("histAddDay").value = d;
+    ev(`histDraft.base="tee-000002"`);
+    await save();
+  }
+  check("a trip day uses the trip's place", asked.some(u => u.includes(`start_date=${d5}`) && u.includes("latitude=35.68")),
+    asked);
+  check("a day at home uses home", asked.some(u => u.includes(`start_date=${d6}`) && u.includes("latitude=51.5")), asked);
+  check("both added", log().length === 4, log().map(x => x.day));
+
+  // Edit after an add is an edit again, not an add.
+  ev(`editHistDay(${JSON.stringify(d2)})`);
+  check("edit hides the day picker", w.document.getElementById("histAddHead").hidden);
+  const before = asked.length;
+  await ev(`histDraft.base="tee-000002"; saveHistEdit()`); await drain();
+  const e2 = log().find(x => x.day === d2);
+  check("edit changes that day without a weather lookup",
+    e2.picks.base === "tee-000002" && e2.temp === -2 && asked.length === before, e2);
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

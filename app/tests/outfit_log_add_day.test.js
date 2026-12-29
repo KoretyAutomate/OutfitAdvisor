@@ -15,6 +15,9 @@
  *     saves nothing and says why;
  *   - a lookup still running when its sheet is dismissed saves nothing and leaves the
  *     next sheet alone (pre-push review, 2026-12-29);
+ *   - on a packed trip's day the rows offer only the suitcase; another day redraws
+ *     them, keeping the picks that day could still hold; a trip day's Edit keeps an
+ *     unpacked pick, by name (user, 2026-12-29);
  *   - an earlier day's Edit still works after an add.
  *
  * Loads the REAL app/www/index.html in jsdom. Run: npm test
@@ -235,6 +238,37 @@ function meteo(day) {
   check("a day a full log would drop at once is refused, no weather asked",
     /list is full/.test(err()) && shown() && !asked.length && !log().some(x => x.day === back(30)), err());
   ev(`outfitLog=${keep}`);
+
+  // A packed trip's day: only the suitcase.
+  const opts = slot => [...w.document.querySelectorAll(`[data-hslot="${slot}"] option`)].map(o => o.value).filter(Boolean);
+  const dt = back(15), dh = back(16);
+  ev(`trips=[{id:"trp-2",title:"Away",start:${JSON.stringify(dt)},end:${JSON.stringify(dt)},lat:35.68,lon:139.69,
+      packed:[{id:"tee-000002",qty:1},{id:"chino-0001",qty:1}]}]`);
+  ev("openHistAdd()");
+  const inp = w.document.getElementById("histAddDay");
+  inp.value = dh; inp.dispatchEvent(new w.Event("change"));
+  check("a day at home offers the whole closet", JSON.stringify(opts("base")) === '["tee-000001","tee-000002"]',
+    opts("base"));
+  const pick = (slot, id) => { const el = w.document.querySelector(`[data-hslot="${slot}"]`);
+    el.value = id; el.dispatchEvent(new w.Event("change")); };
+  pick("base", "tee-000001"); pick("bottoms", "chino-0001");
+  inp.value = dt; inp.dispatchEvent(new w.Event("change"));
+  check("a trip day offers only what was packed", JSON.stringify(opts("base")) === '["tee-000002"]', opts("base"));
+  check("a pick not packed is dropped, a packed one kept",
+    !ev("histDraft.base") && ev("histDraft.bottoms") === "chino-0001", ev("JSON.stringify(histDraft)"));
+  pick("base", "tee-000002");
+  await save();
+  const et = log().find(x => x.day === dt);
+  check("the trip day saves the packed outfit", et && et.picks.base === "tee-000002" && et.picks.bottoms === "chino-0001", et);
+  // Edit of a trip day that holds an unpacked garment: kept, by its name.
+  ev(`outfitLog=outfitLog.map(x=>x.day===${JSON.stringify(dt)}?{...x,picks:{...x.picks,base:"tee-000001"}}:x)`);
+  ev(`editHistDay(${JSON.stringify(dt)})`);
+  const sel = w.document.querySelector('[data-hslot="base"]');
+  check("a trip day's edit offers the suitcase plus what it holds",
+    JSON.stringify(opts("base")) === '["tee-000001","tee-000002"]' && sel.value === "tee-000001"
+    && sel.selectedOptions[0].textContent === "navy tee", {o: opts("base"), t: sel.selectedOptions[0].textContent});
+  w.document.getElementById("histEditCancel").click();
+  ev("trips=[]");
 
   // Edit after an add is an edit again, not an add.
   ev(`editHistDay(${JSON.stringify(d2)})`);

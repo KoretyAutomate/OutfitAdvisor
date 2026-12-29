@@ -104,25 +104,40 @@ const CLOSET = [
   // A day logged by hand (never in the laundry) holds what it lists.
   setWears([]);
   ev(`outfitLog=[{day:${JSON.stringify(back(3))},occasion:null,temp:3,peak:3,rain:0,wind:0,
-      picks:{bottoms:"trous-grey",base:"tee-000001"},chose:["bottoms"],at:1}]`);
+      picks:{bottoms:"trous-grey",base:"tee-000001"},chose:["bottoms"],at:1,hand:true}]`);
   open(D);
   check("a hand-logged day the day before holds its trousers", !opts("bottoms").includes("trous-grey"), opts("bottoms"));
   check("but not a garment owned twice", opts("base").includes("tee-000001"));
   ev(`outfitLog=[{day:${JSON.stringify(back(3))},occasion:null,temp:3,peak:3,rain:0,wind:0,
-      picks:{outer:"coat-00001",neck:"scarf-0001"},chose:[],at:1}]`);
+      picks:{outer:"coat-00001",neck:"scarf-0001"},chose:[],at:1,hand:true}]`);
   open(D);
   check("a hand-logged coat and scarf are still offered", opts("outer").includes("coat-00001")
     && opts("neck").includes("scarf-0001"), {o: opts("outer"), n: opts("neck")});
   ev(`outfitLog=[{day:${JSON.stringify(back(9))},occasion:null,temp:3,peak:3,rain:0,wind:0,
-      picks:{bottoms:"trous-grey"},chose:[],at:1}]`);
+      picks:{bottoms:"trous-grey"},chose:[],at:1,hand:true}]`);
   open(D);
   check("a hand-logged day long before does not", opts("bottoms").includes("trous-grey"));
   // A hand-logged day the laundry also has: counted once.
   ev(`outfitLog=[{day:${JSON.stringify(back(3))},occasion:null,temp:3,peak:3,rain:0,wind:0,
-      picks:{base:"tee-000001"},chose:[],at:1}]`);
+      picks:{base:"tee-000001"},chose:[],at:1,hand:true}]`);
   setWears([{itemId: "tee-000001", wornAt: noon(back(3))}]);
   open(D);
   check("a day in both the log and the laundry counts once", opts("base").includes("tee-000001"));
+  // A day logged with "Wearing it" went through the laundry: once washed, dried and
+  // pruned by saveCloset, it is clean — not counted again from the log (pre-push review).
+  ev(`outfitLog=[{day:${JSON.stringify(back(3))},occasion:null,temp:3,peak:3,rain:0,wind:0,
+      picks:{bottoms:"trous-grey"},chose:[],at:1}]`);
+  setWears([{itemId: "trous-grey", wornAt: noon(back(3)), washedAt: noon(back(3)) + 3600000,
+    driedAt: noon(back(3)) + 7200000}]);
+  await ev("saveCloset()");
+  check("saveCloset pruned the dried wear", ev("wearLog.length") === 0);
+  open(D);
+  check("a laundered Wearing-it day is clean after the prune", opts("bottoms").includes("trous-grey"), opts("bottoms"));
+  // ...and still dirty while the laundry holds it.
+  setWears([{itemId: "trous-grey", wornAt: noon(back(3))}]);
+  await ev("saveCloset()");
+  open(D);
+  check("an unwashed Wearing-it day still holds it", !opts("bottoms").includes("trous-grey"), opts("bottoms"));
   ev("outfitLog=[]"); setWears([]);
 
   // A trip: packed qty 1 of two tees, worn the day before → not offered.
@@ -154,6 +169,7 @@ const CLOSET = [
   const e = log().find(x => x.day === D);
   check("accessories are saved", e && e.picks.neck === "scarf-0001" && e.picks.belt === "belt-00001", e);
   check("and are their own picks", e && e.chose.includes("neck") && e.chose.includes("belt"), e && e.chose);
+  check("an added day is marked as never in the laundry", e && e.hand === true, e);
   const row = w.document.querySelector(`[data-hday="${D}"]`);
   check("and listed", row && /plaid wool scarf/.test(row.textContent) && /brown leather belt/.test(row.textContent));
 

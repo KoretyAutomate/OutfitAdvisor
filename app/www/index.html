@@ -5721,14 +5721,17 @@ function tripOn(day){
 }
 /* How many of a garment were still in the wash when `day` began (user, 2026-12-29:
    "Pants has option which I already wore"): the laundry's own record — a wear held
-   until it is washed and dry, or COOLDOWN_DAYS — plus the days logged here by hand,
-   which never reach the laundry. Never-washed garments are never held. */
+   until it is washed and dry, or COOLDOWN_DAYS — plus the days added here by hand
+   (`hand`), the only log days that never reached the laundry. Every other log day
+   went through it, and once washed and dry its record is pruned (saveCloset): gone
+   from the laundry means clean, never "unwashed". Never-washed garments are never held. */
 function dirtyOn(id,day){
   if(!washesId(id)) return 0;
   const t=new Date(day+"T00:00:00").getTime(), from=isoAdd(day,-COOLDOWN_DAYS);
   const mine=wearLog.filter(w=>w.itemId===id), seen=new Set(mine.map(w=>dayISO(w.wornAt)));
   return mine.filter(w=>dayISO(w.wornAt)<day&&freeAt(w)>t).length
-    +outfitLog.filter(e=>e.day<day&&e.day>=from&&!seen.has(e.day)&&Object.values(e.picks||{}).includes(id)).length;
+    +outfitLog.filter(e=>e.hand&&e.day<day&&e.day>=from&&!seen.has(e.day)
+                     &&Object.values(e.picks||{}).includes(id)).length;
 }
 /* Could it have been worn that day: one clean, of those owned, or packed on a trip. */
 function cleanOn(it,day,trip){
@@ -5848,7 +5851,8 @@ async function saveHistAdd(){
     const ctx=await pastContext(day,$("histAddKind").value);
     if(mine!==histSession) return;     // dismissed, or another day opened, while it looked
     // Nothing was served that day: every line is their own choice.
-    const e={day,...ctx,picks,chose:LOG_SLOTS.filter(s=>picks[s]),at:Date.now()};
+    // `hand`: this day never reached the laundry (dirtyOn).
+    const e={day,...ctx,picks,chose:LOG_SLOTS.filter(s=>picks[s]),at:Date.now(),hand:true};
     if(!kept(e)){ $("histEditErr").textContent=full; return; }
     putEntry(e);
     // Closed BEFORE the writes: a sheet opened while they run is not this one's to close.

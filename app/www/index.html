@@ -2029,7 +2029,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.71";
+const WEB_BUILD="1.72";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -5716,11 +5716,20 @@ function editHistDay(day){
 /* One row per slot: every garment that can fill it, available or not — this is
    about a day gone by, not what is clean now. A garment since removed stays as it
    was until changed. */
+/* The suitcase of a packed trip that covers `day`, as a Set of ids, or null: on a
+   trip day only what was packed could have been worn (user, 2026-12-29). */
+function packedOn(day){
+  const t=day&&trips.find(x=>x.packed&&x.packed.length&&x.start<=day&&day<=x.end);
+  return t?new Set(t.packed.map(p=>p.id)):null;
+}
 function histSlots(e){
+  const bag=packedOn(e.day);
   $("histEditList").innerHTML=LOG_SLOTS.map(slot=>{
     const cur=e.picks[slot]||"";
-    const options=closet.filter(i=>normRoles(i.roles,i.category).includes(slot));
-    const gone=cur&&!options.some(o=>o.id===cur)?`<option value="${esc(cur)}" selected>(removed garment)</option>`:"";
+    const options=closet.filter(i=>normRoles(i.roles,i.category).includes(slot)&&(!bag||bag.has(i.id)));
+    // What the day already holds stays as it was until changed: a garment since
+    // removed, or one logged on a trip day that was not in the suitcase.
+    const gone=cur&&!options.some(o=>o.id===cur)?`<option value="${esc(cur)}" selected>${esc(histName(cur))}</option>`:"";
     if(!options.length&&!gone) return "";
     return `<div class="calRow" style="padding-left:0;align-items:center">
       <span style="flex:0 0 34%;font-size:.76rem">${esc(LABELS[slot])}</span>
@@ -5763,7 +5772,16 @@ function openHistAdd(){
   const inp=$("histAddDay"); inp.min=min; inp.max=max; inp.value=day;
   const kind=()=>{ $("histAddKind").value=inp.value?scheduledKind(new Date(inp.value+"T12:00:00")):""; };
   kind();
-  inp.onchange=()=>{ kind(); $("histEditErr").textContent=""; };
+  // A new day can mean a different suitcase: the rows are redrawn for it, keeping
+  // what was picked wherever that day could still have held it.
+  inp.onchange=()=>{
+    kind();
+    const bag=packedOn(inp.value);
+    histEditing.day=inp.value;
+    histEditing.picks=Object.fromEntries(Object.entries(histDraft).filter(([,id])=>id&&(!bag||bag.has(id))));
+    histDraft={};
+    histSlots(histEditing);
+  };
   $("histAddHead").hidden=false;
   histSlots(histEditing);
 }

@@ -1079,7 +1079,7 @@
     <div class="timeline" id="pkDays"></div>
     <p class="aitext" id="pkText"></p>
     <div id="pkPlan"></div>
-    <ul class="outfit" id="pkList"></ul>
+    <div id="pkList"></div>
     <div id="pkMore"></div>
     <div id="pkGaps"></div>
     <div class="row" style="margin-top:14px">
@@ -2054,7 +2054,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.73";
+const WEB_BUILD="1.74";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -5450,15 +5450,26 @@ function renderSuitcase(trip,pack){
       <div class="lbl2">${max>1?"":esc(q)+"× "}${esc(it.label)}${max>1?` <span style="color:var(--muted)">of ${max}</span>`:""}</div>
       <div class="val">${esc(why||"")}</div></div>${qtyBox}</label></li>`;
   };
-  $("pkList").innerHTML=pack.map(p=>{
+  // Grouped as the closet is (user, 2026-12-29: "These are difficult to select. We
+  // should group them the same way as closet."): its layers, in its order, named as
+  // it names them, each with its count. Both lists — the server's and the rest.
+  const grouped=rows=>{
+    const by=new Map();
+    for(const [it,html] of rows){ const c=it.category||""; if(!by.has(c)) by.set(c,[]); by.get(c).push(html); }
+    const order=[...CATS.filter(c=>by.has(c)),...[...by.keys()].filter(c=>!CATS.includes(c))];
+    return order.map(c=>`<div class="pkCat" data-cat="${esc(c)}"><div class="subHead"><span class="st">${
+      esc(LABELS[c]||c||"Other")}</span><span class="sc">${by.get(c).length}</span></div>`+
+      `<ul class="outfit">${by.get(c).join("")}</ul></div>`).join("");
+  };
+  $("pkList").innerHTML=grouped(pack.map(p=>{
     const it=closet.find(x=>x.id===p.id)||{id:p.id,label:p.label,category:p.category};
     // A suitcase already declared wins over the server's fresh opinion of it.
     const on=packedNow.size?packedNow.has(p.id):true;
-    return row(it,packedNow.get(p.id)||p.qty,on,p.why);
-  }).join("");
+    return [it,row(it,packedNow.get(p.id)||p.qty,on,p.why)];
+  }));
   const rest=closet.filter(i=>!listed.has(i.id)&&i.count>0);
-  $("pkMore").innerHTML=rest.length?`<p class="note" style="margin:12px 0 2px"><b>Also with me</b></p><ul class="outfit">`+
-    rest.map(i=>row(i,packedNow.get(i.id)||1,packedNow.has(i.id),"")).join("")+`</ul>`:"";
+  $("pkMore").innerHTML=rest.length?`<p class="note" style="margin:14px 0 2px"><b>Also with me</b></p>`+
+    grouped(rest.map(i=>[i,row(i,packedNow.get(i.id)||1,packedNow.has(i.id),"")])):"";
   lastPack={trip};
   const already=trip.packed&&trip.packed.length;
   $("pkPacked").style.display="";

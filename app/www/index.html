@@ -1719,6 +1719,29 @@ function reconcileItem(it,inferFromLabel=false){
 function migrateItem(it){ return withLevelFormality(reconcileItem(it,true)); }
 let closet=[];   // {id,label,brand?,category,colors[],warmth,formality[],waterproof,count,photo,addedAt}
 let wearLog=[];  // {itemId, wornAt(epoch-ms), washedAt?(epoch-ms), marked?:true}
+/* What the laundry released, kept WASHED_KEEP_DAYS (oa.washed): {itemId, wornAt,
+   freeAt}. wearLog is a live queue, pruned once a garment is clean and dry, so on
+   its own it cannot say what was in the wash on a day gone by — What I wore's day
+   sheet asks exactly that (dirtyOn; pre-push review, 2026-12-29). */
+let washedLog=[];
+const WASHED_KEEP_DAYS=40;   // a missed day is at most 30 back, its wash window 4 more
+let washedSince=Date.now();  // when this phone began keeping washedLog (oa.washedSince)
+/* From when washedLog can be trusted to hold every release: before this build kept
+   it, and past WASHED_KEEP_DAYS, a wear with no record may simply have been washed. */
+const washedFrom=(now=Date.now())=>Math.max(washedSince,now-WASHED_KEEP_DAYS*DAY_MS);
+/* Every path that takes wears OUT of the laundry because they came clean goes
+   through here: saveCloset's prune, a drying-time change, "this many are waiting"
+   lowered by hand. Each lands in washedLog once — a later release of the same wear
+   (undo, then washed again) replaces it — free at its freeAt, or now if declared
+   clean early. Undoing today's wear is not a release and does not come here. */
+function releaseWears(gone,now=Date.now()){
+  for(const w of gone){
+    if(!washesId(w.itemId)) continue;
+    washedLog=washedLog.filter(x=>!(x.itemId===w.itemId&&x.wornAt===w.wornAt));
+    washedLog.push({itemId:w.itemId,wornAt:w.wornAt,freeAt:Math.min(freeAt(w),now),...(w.marked?{marked:true}:{})});
+  }
+  washedLog=washedLog.filter(w=>w.wornAt>=now-WASHED_KEEP_DAYS*DAY_MS);
+}
 let lastWorn={}; // {itemId: [wornAt…]} — wear HISTORY for the advisor; survives the wash
 let closetFolded=new Set();   // collapsed folder groups, remembered across launches
 const uuid=()=> (crypto.randomUUID ? crypto.randomUUID()
@@ -1993,6 +2016,8 @@ async function saveCloset(){
   // advisor's "worn yesterday" must survive the wash (pre-push reviewer, 2026-10-11).
   noteWorn(now);
   await prefSet("oa.lastWorn",JSON.stringify(lastWorn));
+  releaseWears(wearLog.filter(w=>!(freeAt(w)>now)),now);
+  await prefSet("oa.washed",JSON.stringify(washedLog));
   wearLog=wearLog.filter(w=>freeAt(w)>now);
   await prefSet("oa.closet",JSON.stringify(closet));
   const wl=JSON.stringify(wearLog);
@@ -2029,7 +2054,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.72";
+const WEB_BUILD="1.73";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -5575,7 +5600,8 @@ const liveSwaps=()=>{
    record — so a crash between the two heals itself. Twin of the queue the
    notification's "Wearing it" writes: FeedbackReceiver.kt (oa.nativeOutfits). */
 const OUTFIT_KEY="oa.outfitlog", OUTFIT_KEEP_DAYS=120, OUTFIT_MAX=90, OUTFIT_BYTES=48000;
-const LOG_SLOTS=["inner","base","mid","outer","bottoms","footwear"];
+// Accessories too (user, 2026-12-29). Twins: OutfitLog.kt SLOTS, taste.SLOTS.
+const LOG_SLOTS=["inner","base","mid","outer","bottoms","footwear",...ACC_SLOTS];
 let outfitLog=[];        // [{day, occasion, temp, peak, rain, wind, picks, chose, at}], by day
 let outfitSeen=new Set();   // notification queue entries folded in (oa.nativeOutfitsSeen)
 let woreEntry=null;      // today's log entry, as today's record holds it
@@ -5713,20 +5739,61 @@ function editHistDay(day){
   $("histAddHead").hidden=true;
   histSlots(e);
 }
-/* One row per slot: every garment that can fill it, available or not — this is
-   about a day gone by, not what is clean now. A garment since removed stays as it
-   was until changed. */
-/* The suitcase of a packed trip that covers `day`, as a Set of ids, or null: on a
-   trip day only what was packed could have been worn (user, 2026-12-29). */
-function packedOn(day){
-  const t=day&&trips.find(x=>x.packed&&x.packed.length&&x.start<=day&&day<=x.end);
-  return t?new Set(t.packed.map(p=>p.id)):null;
+/* The packed trip that covers `day`, or null: on a trip day only what was packed
+   could have been worn (user, 2026-12-29). */
+function tripOn(day){
+  return (day&&trips.find(x=>x.packed&&x.packed.length&&x.start<=day&&day<=x.end))||null;
 }
+/* How many of a garment were still in the wash when `day` began (user, 2026-12-29:
+   "Pants has option which I already wore").
+   - The days it was WORN come from this log, corrections included: a day changed
+     from A to B wore B. A day's laundry record, if there is one, says when that
+     wear came clean — honoured however long it dried.
+   - With no record, the wear never reached the laundry: a day added by hand
+     (`hand`), or a garment an edit swapped in. It counts for COOLDOWN_DAYS, as the
+     laundry would have — but only where washedLog could have kept a record
+     (washedFrom), or for a hand day; elsewhere no record may mean washed and
+     forgotten, and a garment is not hidden on no evidence.
+   - The laundry adds what the log cannot know: units put in by hand (`marked`),
+     and wears on days the log has no entry for.
+   The laundry is the live queue plus what it released (washedLog); a record in
+   both (a wash undone) counts once. Never-washed garments are never held.
+   `since` (a trip's first day): only wears from then on — what was in the wash at
+   home did not go in the suitcase, which held only clean units. */
+function dirtyOn(id,day,since=""){
+  if(!washesId(id)) return 0;
+  const t=new Date(day+"T00:00:00").getTime(), from=isoAdd(day,-COOLDOWN_DAYS);
+  // The first WHOLE day washedLog has covered: on the day it began, a wear could
+  // have been washed in the hours before, and that release was never kept.
+  const known=dayISO(washedFrom()+DAY_MS-1);
+  const live=wearLog.filter(w=>w.itemId===id), liveAt=new Set(live.map(w=>w.wornAt));
+  const recs=[...live.map(w=>({wornAt:w.wornAt,freeAt:freeAt(w),marked:!!w.marked})),
+              ...washedLog.filter(w=>w.itemId===id&&!liveAt.has(w.wornAt))].filter(r=>dayISO(r.wornAt)>=since);
+  const logged=new Set(outfitLog.map(e=>e.day));
+  let n=recs.filter(r=>dayISO(r.wornAt)<day&&r.freeAt>t&&(r.marked||!logged.has(dayISO(r.wornAt)))).length;
+  for(const e of outfitLog){
+    if(!(e.day<day&&e.day>=since)||!Object.values(e.picks||{}).includes(id)) continue;
+    const that=recs.filter(r=>!r.marked&&dayISO(r.wornAt)===e.day);
+    if(that.length){ if(that.some(r=>r.freeAt>t)) n++; }
+    else if(e.day>=from&&(e.hand||e.day>=known)) n++;
+  }
+  return n;
+}
+/* Could it have been worn that day: one clean, of those owned, or packed on a trip. */
+function cleanOn(it,day,trip){
+  const p=trip&&trip.packed.find(x=>x.id===it.id);
+  if(trip&&!p) return false;
+  const have=p?Math.max(1,Math.min(p.qty||1,it.count||1)):(it.count||1);
+  return have-dirtyOn(it.id,day,trip?trip.start:"")>0;
+}
+/* One row per slot, every accessory included: the garments that could fill it on
+   the day picked — clean THAT day (not now), and from the suitcase on a trip day.
+   What the day already holds stays until changed. */
 function histSlots(e){
-  const bag=packedOn(e.day);
+  const trip=tripOn(e.day);
   $("histEditList").innerHTML=LOG_SLOTS.map(slot=>{
     const cur=e.picks[slot]||"";
-    const options=closet.filter(i=>normRoles(i.roles,i.category).includes(slot)&&(!bag||bag.has(i.id)));
+    const options=closet.filter(i=>normRoles(i.roles,i.category).includes(slot)&&cleanOn(i,e.day,trip));
     // What the day already holds stays as it was until changed: a garment since
     // removed, or one logged on a trip day that was not in the suitcase.
     const gone=cur&&!options.some(o=>o.id===cur)?`<option value="${esc(cur)}" selected>${esc(histName(cur))}</option>`:"";
@@ -5776,9 +5843,10 @@ function openHistAdd(){
   // what was picked wherever that day could still have held it.
   inp.onchange=()=>{
     kind();
-    const bag=packedOn(inp.value);
+    const trip=tripOn(inp.value);
     histEditing.day=inp.value;
-    histEditing.picks=Object.fromEntries(Object.entries(histDraft).filter(([,id])=>id&&(!bag||bag.has(id))));
+    histEditing.picks=Object.fromEntries(Object.entries(histDraft).filter(([,id])=>{
+      const it=id&&closet.find(i=>i.id===id); return it&&cleanOn(it,inp.value,trip); }));
     histDraft={};
     histSlots(histEditing);
   };
@@ -5829,7 +5897,8 @@ async function saveHistAdd(){
     const ctx=await pastContext(day,$("histAddKind").value);
     if(mine!==histSession) return;     // dismissed, or another day opened, while it looked
     // Nothing was served that day: every line is their own choice.
-    const e={day,...ctx,picks,chose:LOG_SLOTS.filter(s=>picks[s]),at:Date.now()};
+    // `hand`: this day never reached the laundry (dirtyOn).
+    const e={day,...ctx,picks,chose:LOG_SLOTS.filter(s=>picks[s]),at:Date.now(),hand:true};
     if(!kept(e)){ $("histEditErr").textContent=full; return; }
     putEntry(e);
     // Closed BEFORE the writes: a sheet opened while they run is not this one's to close.
@@ -7243,6 +7312,18 @@ async function load(){
   catch(e){ laundry={dryHours:24,splits:["colour"],loads:cleanLoads(null)}; }
   try{ closet=(JSON.parse(await prefGet("oa.closet","[]"))||[]).map(migrateItem); }catch(e){ closet=[]; }
   try{ wearLog=JSON.parse(await prefGet("oa.wearlog","[]"))||[]; }catch(e){ wearLog=[]; }
+  // Before unitAt, units put in together shared one (itemId, wornAt): apart by a
+  // millisecond each, so washedLog keeps every one of them (releaseWears).
+  { const seen=new Set(); let moved=false;
+    for(const w of wearLog){ if(!w||!w.itemId) continue;
+      while(seen.has(w.itemId+"@"+w.wornAt)){ w.wornAt--; moved=true; }
+      seen.add(w.itemId+"@"+w.wornAt); }
+    if(moved) await prefSet("oa.wearlog",JSON.stringify(wearLog)); }
+  try{ const v=+(await prefGet("oa.washedSince",""));
+       if(Number.isFinite(v)&&v>0) washedSince=v; else await prefSet("oa.washedSince",String(washedSince)); }
+  catch(e){}
+  try{ const v=JSON.parse(await prefGet("oa.washed","[]")); washedLog=Array.isArray(v)?v.filter(w=>w&&w.itemId
+         &&Number.isFinite(w.wornAt)&&Number.isFinite(w.freeAt)):[]; }catch(e){ washedLog=[]; }
   try{ nativeSeen=new Set(JSON.parse(await prefGet("oa.nativeSeen","[]"))||[]); }catch(e){ nativeSeen=new Set(); }
   try{ nativeWoreSeen=await prefGet("oa.nativeWoreSeen","")||""; }catch(e){ nativeWoreSeen=""; }
   try{ outfitLog=pruneOutfitLog(JSON.parse(await prefGet(OUTFIT_KEY,"[]"))||[]); }catch(e){ outfitLog=[]; }
@@ -7657,6 +7738,14 @@ $("dirtyBtn").onclick=()=>{
 $("dirtyCancel").onclick=()=>$("dirtyWrap").classList.remove("show");
 $("dirtyWrap").onclick=e=>{ if(e.target===$("dirtyWrap")) $("dirtyWrap").classList.remove("show"); };
 /* Applies one garment's new count; returns how many units changed hands. */
+/* A time for a unit put in by hand that no other record of this garment has:
+   (itemId, wornAt) is what tells one laundry record from another (releaseWears,
+   dirtyOn), and two units put in together would otherwise share it. */
+function unitAt(id,now){
+  const taken=new Set([...wearLog,...washedLog].filter(w=>w.itemId===id).map(w=>w.wornAt));
+  let t=now; while(taken.has(t)) t--;
+  return t;
+}
 function setWaiting(it,n,now=Date.now()){
   n=Math.max(0,Math.min(it.count,n|0));
   const waiting=waitingWears(it.id,now);
@@ -7667,6 +7756,7 @@ function setWaiting(it,n,now=Date.now()){
     const order=waiting.slice().sort((a,b)=>(!!b.marked-!!a.marked)
       ||((localDay(a.wornAt)===today)-(localDay(b.wornAt)===today))||(a.wornAt-b.wornAt));
     const drop=new Set(order.slice(0,-k));
+    releaseWears([...drop],now);        // declared clean now: free from now on
     wearLog=wearLog.filter(w=>!drop.has(w));
     return -k;
   }
@@ -7678,12 +7768,14 @@ function setWaiting(it,n,now=Date.now()){
     .sort((a,b)=>b.washedAt-a.washedAt);
   for(const w of drying){
     if(k<=0) break;
+    const was={...w};
     delete w.washedAt;
-    if(freeAt(w)<=now){ w.wornAt=now; w.marked=true; }
+    // Starting over loses the wear it was: kept in the history, held until now.
+    if(freeAt(w)<=now){ releaseWears([was],now); w.wornAt=unitAt(it.id,now); w.marked=true; }
     k--;
   }
   // Then clean units — never more than the garment has free.
-  for(;k>0&&heldAt(it.id,now).length<it.count;k--) wearLog.push({itemId:it.id,wornAt:now,marked:true});
+  for(;k>0&&heldAt(it.id,now).length<it.count;k--) wearLog.push({itemId:it.id,wornAt:unitAt(it.id,now),marked:true});
   return changed;
 }
 $("dirtySave").onclick=async()=>{
@@ -7866,6 +7958,7 @@ $("dryHours").onchange=async()=>{
   // new time. Raised by the pre-push reviewer, 2026-10-03.
   const now=Date.now();
   noteWorn(now);           // a shoe's wear is already free: keep it as history first
+  releaseWears(wearLog.filter(w=>!(freeAt(w)>now)),now);
   wearLog=wearLog.filter(w=>freeAt(w)>now);
   laundry.dryHours=Math.max(0,Math.min(72,+$("dryHours").value||0));
   await prefSet("oa.laundry",JSON.stringify(laundry));

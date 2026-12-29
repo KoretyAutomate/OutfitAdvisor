@@ -105,8 +105,10 @@ const item = (id, label, colors, extra = {}) => ({id, label, category: "base", g
   console.log("\n--- 6. a drying garment past its passive timer -------------------");
   await ev(`wearLog=[{itemId:"a",wornAt:${T - 6 * D},washedAt:${T - H}}]; saveCloset()`);
   await open(); tick("a", true); await save();
+  // Starting now — a millisecond earlier if another record of it already has T
+  // (unitAt keeps hand-put units apart, 2026-12-29).
   check("is held again, starting today", ev(`avail(closet[0])`) === 0
-    && log()[0].wornAt === T && log()[0].marked === true, log());
+    && log()[0].wornAt <= T && log()[0].wornAt > T - 1000 && log()[0].marked === true, log());
 
   console.log(`\n# ${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

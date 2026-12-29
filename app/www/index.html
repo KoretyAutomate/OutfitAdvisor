@@ -1725,6 +1725,10 @@ let wearLog=[];  // {itemId, wornAt(epoch-ms), washedAt?(epoch-ms), marked?:true
    sheet asks exactly that (dirtyOn; pre-push review, 2026-12-29). */
 let washedLog=[];
 const WASHED_KEEP_DAYS=40;   // a missed day is at most 30 back, its wash window 4 more
+let washedSince=Date.now();  // when this phone began keeping washedLog (oa.washedSince)
+/* From when washedLog can be trusted to hold every release: before this build kept
+   it, and past WASHED_KEEP_DAYS, a wear with no record may simply have been washed. */
+const washedFrom=(now=Date.now())=>Math.max(washedSince,now-WASHED_KEEP_DAYS*DAY_MS);
 /* Every path that takes wears OUT of the laundry because they came clean goes
    through here: saveCloset's prune, a drying-time change, "this many are waiting"
    lowered by hand. Each lands in washedLog once — a later release of the same wear
@@ -5743,25 +5747,30 @@ function tripOn(day){
 /* How many of a garment were still in the wash when `day` began (user, 2026-12-29:
    "Pants has option which I already wore").
    - The days it was WORN come from this log, corrections included: a day changed
-     from A to B wore B. Each counts until that day's laundry record says it was
-     washed and dry before `day` — or, with no record (a day added by hand, a
-     garment swapped in by an edit), for COOLDOWN_DAYS, as the laundry would.
+     from A to B wore B. A day's laundry record, if there is one, says when that
+     wear came clean — honoured however long it dried.
+   - With no record, the wear never reached the laundry: a day added by hand
+     (`hand`), or a garment an edit swapped in. It counts for COOLDOWN_DAYS, as the
+     laundry would have — but only where washedLog could have kept a record
+     (washedFrom), or for a hand day; elsewhere no record may mean washed and
+     forgotten, and a garment is not hidden on no evidence.
    - The laundry adds what the log cannot know: units put in by hand (`marked`),
      and wears on days the log has no entry for.
    The laundry is the live queue plus what it released (washedLog); a record in
    both (a wash undone) counts once. Never-washed garments are never held. */
 function dirtyOn(id,day){
   if(!washesId(id)) return 0;
-  const t=new Date(day+"T00:00:00").getTime(), from=isoAdd(day,-COOLDOWN_DAYS);
+  const t=new Date(day+"T00:00:00").getTime(), from=isoAdd(day,-COOLDOWN_DAYS), known=dayISO(washedFrom());
   const live=wearLog.filter(w=>w.itemId===id), liveAt=new Set(live.map(w=>w.wornAt));
   const recs=[...live.map(w=>({wornAt:w.wornAt,freeAt:freeAt(w),marked:!!w.marked})),
               ...washedLog.filter(w=>w.itemId===id&&!liveAt.has(w.wornAt))];
   const logged=new Set(outfitLog.map(e=>e.day));
   let n=recs.filter(r=>dayISO(r.wornAt)<day&&r.freeAt>t&&(r.marked||!logged.has(dayISO(r.wornAt)))).length;
   for(const e of outfitLog){
-    if(!(e.day<day&&e.day>=from)||!Object.values(e.picks||{}).includes(id)) continue;
+    if(!(e.day<day)||!Object.values(e.picks||{}).includes(id)) continue;
     const that=recs.filter(r=>!r.marked&&dayISO(r.wornAt)===e.day);
-    if(!that.length||that.some(r=>r.freeAt>t)) n++;
+    if(that.length){ if(that.some(r=>r.freeAt>t)) n++; }
+    else if(e.day>=from&&(e.hand||e.day>=known)) n++;
   }
   return n;
 }
@@ -5883,7 +5892,8 @@ async function saveHistAdd(){
     const ctx=await pastContext(day,$("histAddKind").value);
     if(mine!==histSession) return;     // dismissed, or another day opened, while it looked
     // Nothing was served that day: every line is their own choice.
-    const e={day,...ctx,picks,chose:LOG_SLOTS.filter(s=>picks[s]),at:Date.now()};
+    // `hand`: this day never reached the laundry (dirtyOn).
+    const e={day,...ctx,picks,chose:LOG_SLOTS.filter(s=>picks[s]),at:Date.now(),hand:true};
     if(!kept(e)){ $("histEditErr").textContent=full; return; }
     putEntry(e);
     // Closed BEFORE the writes: a sheet opened while they run is not this one's to close.
@@ -7297,6 +7307,9 @@ async function load(){
   catch(e){ laundry={dryHours:24,splits:["colour"],loads:cleanLoads(null)}; }
   try{ closet=(JSON.parse(await prefGet("oa.closet","[]"))||[]).map(migrateItem); }catch(e){ closet=[]; }
   try{ wearLog=JSON.parse(await prefGet("oa.wearlog","[]"))||[]; }catch(e){ wearLog=[]; }
+  try{ const v=+(await prefGet("oa.washedSince",""));
+       if(Number.isFinite(v)&&v>0) washedSince=v; else await prefSet("oa.washedSince",String(washedSince)); }
+  catch(e){}
   try{ const v=JSON.parse(await prefGet("oa.washed","[]")); washedLog=Array.isArray(v)?v.filter(w=>w&&w.itemId
          &&Number.isFinite(w.wornAt)&&Number.isFinite(w.freeAt)):[]; }catch(e){ washedLog=[]; }
   try{ nativeSeen=new Set(JSON.parse(await prefGet("oa.nativeSeen","[]"))||[]); }catch(e){ nativeSeen=new Set(); }

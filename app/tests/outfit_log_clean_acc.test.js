@@ -58,6 +58,8 @@ const CLOSET = [
   const log = () => JSON.parse(ev("JSON.stringify(outfitLog)"));
   await ev(`closet=${JSON.stringify(CLOSET)}; wearLog=[]; lastWorn={}; saveCloset()`);
   ev(`state.lat=40.7; state.lon=-74.0; home=null; trips=[]; outfitLog=[]`);
+  // The phone has kept laundry history for 60 days (washedFrom then = 40 days back).
+  ev(`washedSince=Date.now()-60*86400000`);
   const D = back(2);
   const setWears = ws => ev(`wearLog=${JSON.stringify(ws)}`);
   const open = day => { ev("openHistAdd()"); const i = w.document.getElementById("histAddDay");
@@ -221,6 +223,33 @@ const CLOSET = [
   check("history older than 40 days is dropped", ev("washedLog.length") === 0);
   ev("outfitLog=[]; washedLog=[]"); setWears([]);
 
+  // A day with no laundry record from before the phone kept history: maybe washed.
+  ev(`washedSince=Date.now()-86400000; outfitLog=[{day:${JSON.stringify(back(3))},occasion:null,temp:3,peak:3,
+      rain:0,wind:0,picks:{bottoms:"trous-grey"},chose:[],at:1}]`);
+  open(D);
+  check("no record from before the history began: not hidden", opts("bottoms").includes("trous-grey"), opts("bottoms"));
+  ev(`outfitLog[0].hand=true`);
+  open(D);
+  check("a day added by hand still holds it", !opts("bottoms").includes("trous-grey"), opts("bottoms"));
+  ev(`washedSince=Date.now()-60*86400000; outfitLog=[]`);
+  // Older than the 40-day history (kept 200 days): no record is no evidence.
+  ev(`washedSince=Date.now()-200*86400000`);
+  const old = back(70);
+  ev(`outfitLog=[{day:${JSON.stringify(back(72))},occasion:null,temp:3,peak:3,rain:0,wind:0,
+      picks:{bottoms:"trous-grey"},chose:[],at:1},{day:${JSON.stringify(old)},occasion:null,temp:3,peak:3,rain:0,
+      wind:0,picks:{bottoms:"cargo-brn1"},chose:[],at:1}]`);
+  ev(`editHistDay(${JSON.stringify(old)})`);
+  check("an old day's edit hides nothing it has no record of", opts("bottoms").includes("trous-grey"), opts("bottoms"));
+  w.document.getElementById("histEditCancel").click();
+  // A long drying time is honoured past the four-day cooldown.
+  ev(`outfitLog=[{day:${JSON.stringify(back(7))},occasion:null,temp:3,peak:3,rain:0,wind:0,
+      picks:{bottoms:"trous-grey"},chose:[],at:1}]; laundry.dryHours=72`);
+  setWears([{itemId: "trous-grey", wornAt: noon(back(7)), washedAt: noon(back(4))}]);
+  open(D);
+  check("still drying when the day began: held, though worn five days before", !opts("bottoms").includes("trous-grey"),
+    opts("bottoms"));
+  ev("outfitLog=[]; washedLog=[]; laundry.dryHours=24"); setWears([]);
+
   // A trip: packed qty 1 of two tees, worn the day before → not offered.
   ev(`trips=[{id:"trp-1",title:"Away",start:${JSON.stringify(back(5))},end:${JSON.stringify(back(1))},lat:35.6,lon:139.7,
       packed:[{id:"tee-000001",qty:1},{id:"cargo-blk1",qty:1},{id:"scarf-0001",qty:1}]}]`);
@@ -250,6 +279,7 @@ const CLOSET = [
   const e = log().find(x => x.day === D);
   check("accessories are saved", e && e.picks.neck === "scarf-0001" && e.picks.belt === "belt-00001", e);
   check("and are their own picks", e && e.chose.includes("neck") && e.chose.includes("belt"), e && e.chose);
+  check("an added day is marked as never in the laundry", e && e.hand === true, e);
   const row = w.document.querySelector(`[data-hday="${D}"]`);
   check("and listed", row && /plaid wool scarf/.test(row.textContent) && /brown leather belt/.test(row.textContent));
 
@@ -262,10 +292,17 @@ const CLOSET = [
   // A restart reads the history back, dropping malformed records.
   const w2 = new JSDOM(fs.readFileSync(HTML, "utf8"), {runScripts: "dangerously", url: "https://localhost/",
     pretendToBeVisual: true, beforeParse(win) { win.localStorage.setItem("oa.washed",
-      JSON.stringify([{itemId: "x", wornAt: 1, freeAt: 2}, {itemId: "y"}, null])); }}).window;
+      JSON.stringify([{itemId: "x", wornAt: 1, freeAt: 2}, {itemId: "y"}, null]));
+      win.localStorage.setItem("oa.washedSince", "12345"); }}).window;
   await w2.eval("appReady");
   check("a restart reads the history back", w2.eval("JSON.stringify(washedLog)") === '[{"itemId":"x","wornAt":1,"freeAt":2}]',
     w2.eval("JSON.stringify(washedLog)"));
+  check("and when it began", w2.eval("washedSince") === 12345);
+  const w3 = new JSDOM(fs.readFileSync(HTML, "utf8"), {runScripts: "dangerously", url: "https://localhost/",
+    pretendToBeVisual: true}).window;
+  await w3.eval("appReady");
+  const began = +w3.localStorage.getItem("oa.washedSince");
+  check("a first launch notes when the history began", began > 0 && began === w3.eval("washedSince"), began);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

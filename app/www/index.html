@@ -5757,17 +5757,19 @@ function tripOn(day){
    - The laundry adds what the log cannot know: units put in by hand (`marked`),
      and wears on days the log has no entry for.
    The laundry is the live queue plus what it released (washedLog); a record in
-   both (a wash undone) counts once. Never-washed garments are never held. */
-function dirtyOn(id,day){
+   both (a wash undone) counts once. Never-washed garments are never held.
+   `since` (a trip's first day): only wears from then on — what was in the wash at
+   home did not go in the suitcase, which held only clean units. */
+function dirtyOn(id,day,since=""){
   if(!washesId(id)) return 0;
   const t=new Date(day+"T00:00:00").getTime(), from=isoAdd(day,-COOLDOWN_DAYS), known=dayISO(washedFrom());
   const live=wearLog.filter(w=>w.itemId===id), liveAt=new Set(live.map(w=>w.wornAt));
   const recs=[...live.map(w=>({wornAt:w.wornAt,freeAt:freeAt(w),marked:!!w.marked})),
-              ...washedLog.filter(w=>w.itemId===id&&!liveAt.has(w.wornAt))];
+              ...washedLog.filter(w=>w.itemId===id&&!liveAt.has(w.wornAt))].filter(r=>dayISO(r.wornAt)>=since);
   const logged=new Set(outfitLog.map(e=>e.day));
   let n=recs.filter(r=>dayISO(r.wornAt)<day&&r.freeAt>t&&(r.marked||!logged.has(dayISO(r.wornAt)))).length;
   for(const e of outfitLog){
-    if(!(e.day<day)||!Object.values(e.picks||{}).includes(id)) continue;
+    if(!(e.day<day&&e.day>=since)||!Object.values(e.picks||{}).includes(id)) continue;
     const that=recs.filter(r=>!r.marked&&dayISO(r.wornAt)===e.day);
     if(that.length){ if(that.some(r=>r.freeAt>t)) n++; }
     else if(e.day>=from&&(e.hand||e.day>=known)) n++;
@@ -5779,7 +5781,7 @@ function cleanOn(it,day,trip){
   const p=trip&&trip.packed.find(x=>x.id===it.id);
   if(trip&&!p) return false;
   const have=p?Math.max(1,Math.min(p.qty||1,it.count||1)):(it.count||1);
-  return have-dirtyOn(it.id,day)>0;
+  return have-dirtyOn(it.id,day,trip?trip.start:"")>0;
 }
 /* One row per slot, every accessory included: the garments that could fill it on
    the day picked — clean THAT day (not now), and from the suitcase on a trip day.
@@ -7756,8 +7758,10 @@ function setWaiting(it,n,now=Date.now()){
     .sort((a,b)=>b.washedAt-a.washedAt);
   for(const w of drying){
     if(k<=0) break;
+    const was={...w};
     delete w.washedAt;
-    if(freeAt(w)<=now){ w.wornAt=unitAt(it.id,now); w.marked=true; }
+    // Starting over loses the wear it was: kept in the history, held until now.
+    if(freeAt(w)<=now){ releaseWears([was],now); w.wornAt=unitAt(it.id,now); w.marked=true; }
     k--;
   }
   // Then clean units — never more than the garment has free.

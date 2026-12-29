@@ -161,6 +161,19 @@ const CLOSET = [
   await ev("saveCloset()");
   open(D);
   check("a hand day the laundry washed before the day is clean", opts("bottoms").includes("trous-grey"), opts("bottoms"));
+  // A drying wear past its passive timer, put back as waiting: the old wear stays
+  // in the history, held until now.
+  ev("washedLog=[]; outfitLog=[]; laundry.dryHours=72");
+  setWears([{itemId: "trous-grey", wornAt: noon(back(6)), washedAt: noon(back(2))}]);   // dry tomorrow noon
+  const y = back(1);
+  check("drying through yesterday before the change", ev(`dirtyOn("trous-grey",${JSON.stringify(y)})`) === 1);
+  ev(`setWaiting(closet.find(i=>i.id==="trous-grey"),1)`);
+  check("put back as waiting: reset to now", ev("wearLog.length") === 1 && ev("wearLog[0].marked") === true,
+    ev("JSON.stringify(wearLog)"));
+  check("and yesterday it was still drying", ev(`dirtyOn("trous-grey",${JSON.stringify(y)})`) === 1,
+    ev("JSON.stringify(washedLog)"));
+  ev("washedLog=[]; laundry.dryHours=24"); setWears([]);
+
   // A wash undone: the restored live wear and its archived copy count once.
   ev("washedLog=[]; outfitLog=[]");
   setWears([{itemId: "tee-000001", wornAt: noon(back(3)), washedAt: nowMs - 2 * 3600000, driedAt: nowMs - 3600000}]);
@@ -258,6 +271,12 @@ const CLOSET = [
   check("on a trip the packed count decides", !opts("base").includes("tee-000001"), opts("base"));
   check("on a trip only packed accessories", JSON.stringify(opts("neck")) === '["scarf-0001"]' && !opts("belt").length,
     {neck: opts("neck"), belt: opts("belt")});
+  // Laundry left at home is not the suitcase's: worn the day before the trip, the
+  // clean one of two was packed.
+  setWears([{itemId: "tee-000001", wornAt: noon(back(6))}]);
+  open(D);
+  check("a wear from before the trip does not count against the suitcase", opts("base").includes("tee-000001"),
+    opts("base"));
   ev("trips=[]"); setWears([]);
 
   // Edit keeps a dirty pick it already holds.

@@ -1,0 +1,168 @@
+/**
+ * outfit_log_clean_acc.test.js — What I wore's day sheet (user, 2026-12-29):
+ * "Pants has option which I already wore. Accessories are missing."
+ *
+ * Pinned:
+ *   - a garment still in the wash when the day began is not offered: worn the day
+ *     before (laundry or a day logged by hand); offered again once washed and dry,
+ *     after COOLDOWN_DAYS, or with a second one clean; the day's own wear does not
+ *     count; never-washed garments always offered; on a trip the packed qty decides;
+ *   - an edit keeps a pick that was dirty that day;
+ *   - accessory rows: offered, saved, listed; "Wearing it" logs them too.
+ *
+ * Loads the REAL app/www/index.html in jsdom. Run: npm test
+ */
+const fs = require("fs");
+const path = require("path");
+const { JSDOM } = require("jsdom");
+
+const HTML = path.join(__dirname, "..", "www", "index.html");
+let passed = 0, failed = 0;
+const check = (name, cond, detail = "") => {
+  if (cond) { passed++; console.log(`[PASS] ${name}`); }
+  else { failed++; console.log(`[FAIL] ${name}  ${JSON.stringify(detail)}`); }
+};
+const drain = () => new Promise(r => setTimeout(r, 0));
+const g = (id, label, category, group, type, count = 1) => ({id, label, category, group, type, roles: [category],
+  colors: ["navy"], warmth: 2, formality: ["casual"], waterproof: false, count});
+const CLOSET = [
+  g("tee-000001", "white tee", "base", "tops", "t_shirt", 2),
+  g("cargo-blk1", "black cargo pants", "bottoms", "bottoms", "cargo"),
+  g("cargo-brn1", "brown cargo pants", "bottoms", "bottoms", "cargo"),
+  g("trous-grey", "dark grey trousers", "bottoms", "bottoms", "trousers"),
+  g("coat-00001", "grey duffle coat", "outer", "outerwear", "coat"),
+  g("scarf-0001", "plaid wool scarf", "neck", "accessories", "scarf"),
+  g("belt-00001", "brown leather belt", "belt", "accessories", "belt"),
+];
+
+(async () => {
+  const w = new JSDOM(fs.readFileSync(HTML, "utf8"), {
+    runScripts: "dangerously", url: "https://localhost/", pretendToBeVisual: true}).window;
+  await w.eval("appReady");
+  const ev = s => w.eval(s);
+  w.fetch = async url => {
+    const u = String(url);
+    if (u.includes("open-meteo.com/v1/forecast")) {
+      const day = new URL(u).searchParams.get("start_date"), time = [], t = [];
+      for (let h = 0; h < 24; h++) { time.push(`${day}T${String(h).padStart(2, "0")}:00`); t.push(3); }
+      return {ok: true, status: 200, json: async () => ({timezone: "UTC", daily: {time: [day], temperature_2m_max: [3],
+        temperature_2m_min: [3], apparent_temperature_max: [3], apparent_temperature_min: [3],
+        precipitation_probability_max: [0], wind_speed_10m_max: [2], weather_code: [3]},
+        hourly: {time, temperature_2m: t, apparent_temperature: t}})};
+    }
+    return {ok: true, status: 200, json: async () => ({})};
+  };
+  const back = n => ev(`isoAdd(todayISO(),-${n})`);
+  const noon = d => ev(`new Date(${JSON.stringify(d)}+"T12:00:00").getTime()`);
+  const opts = slot => [...w.document.querySelectorAll(`[data-hslot="${slot}"] option`)].map(o => o.value).filter(Boolean);
+  const log = () => JSON.parse(ev("JSON.stringify(outfitLog)"));
+  await ev(`closet=${JSON.stringify(CLOSET)}; wearLog=[]; lastWorn={}; saveCloset()`);
+  ev(`state.lat=40.7; state.lon=-74.0; home=null; trips=[]; outfitLog=[]`);
+  const D = back(2);
+  const setWears = ws => ev(`wearLog=${JSON.stringify(ws)}`);
+  const open = day => { ev("openHistAdd()"); const i = w.document.getElementById("histAddDay");
+    i.value = day; i.dispatchEvent(new w.Event("change")); };
+
+  // Black cargo worn the day before D, not washed: in the wash all of D.
+  setWears([{itemId: "cargo-blk1", wornAt: noon(back(3))}]);
+  open(D);
+  check("worn the day before: not offered", !opts("bottoms").includes("cargo-blk1"), opts("bottoms"));
+  check("the others are", opts("bottoms").includes("cargo-brn1") && opts("bottoms").includes("trous-grey"),
+    opts("bottoms"));
+  // Washed and dried before D began.
+  setWears([{itemId: "cargo-blk1", wornAt: noon(back(3)), washedAt: noon(back(3)) + 3600000,
+    driedAt: noon(back(3)) + 7200000}]);
+  open(D);
+  check("washed and dry before the day: offered", opts("bottoms").includes("cargo-blk1"), opts("bottoms"));
+  // Worn COOLDOWN_DAYS+1 before: free again.
+  setWears([{itemId: "cargo-blk1", wornAt: noon(back(2 + 5))}]);
+  open(D);
+  check("worn five days before: offered", opts("bottoms").includes("cargo-blk1"));
+  // Exactly COOLDOWN_DAYS before at noon: held until noon of D, so not offered.
+  setWears([{itemId: "cargo-blk1", wornAt: noon(back(2 + 4))}]);
+  open(D);
+  check("worn four days before: still in the wash", !opts("bottoms").includes("cargo-blk1"));
+  // Worn on D itself: that is the day being logged.
+  setWears([{itemId: "cargo-blk1", wornAt: noon(D)}]);
+  open(D);
+  check("the day's own wear does not count", opts("bottoms").includes("cargo-blk1"));
+  // Worn after D: irrelevant to D.
+  setWears([{itemId: "cargo-blk1", wornAt: noon(back(1))}]);
+  open(D);
+  check("a later wear does not count", opts("bottoms").includes("cargo-blk1"));
+  // Two tees, one dirty: still offered.
+  setWears([{itemId: "tee-000001", wornAt: noon(back(3))}]);
+  open(D);
+  check("one of two dirty: offered", opts("base").includes("tee-000001"));
+  setWears([{itemId: "tee-000001", wornAt: noon(back(3))}, {itemId: "tee-000001", wornAt: noon(back(4))}]);
+  open(D);
+  check("both dirty: not offered", !opts("base").includes("tee-000001"));
+  // Never washed: a coat and a scarf worn yesterday are always offered.
+  setWears([{itemId: "coat-00001", wornAt: noon(back(3))}, {itemId: "scarf-0001", wornAt: noon(back(3))}]);
+  open(D);
+  check("never-washed garments are offered", opts("outer").includes("coat-00001") && opts("neck").includes("scarf-0001"));
+  // A day logged by hand (never in the laundry) holds what it lists.
+  setWears([]);
+  ev(`outfitLog=[{day:${JSON.stringify(back(3))},occasion:null,temp:3,peak:3,rain:0,wind:0,
+      picks:{bottoms:"trous-grey",base:"tee-000001"},chose:["bottoms"],at:1}]`);
+  open(D);
+  check("a hand-logged day the day before holds its trousers", !opts("bottoms").includes("trous-grey"), opts("bottoms"));
+  check("but not a garment owned twice", opts("base").includes("tee-000001"));
+  ev(`outfitLog=[{day:${JSON.stringify(back(3))},occasion:null,temp:3,peak:3,rain:0,wind:0,
+      picks:{outer:"coat-00001",neck:"scarf-0001"},chose:[],at:1}]`);
+  open(D);
+  check("a hand-logged coat and scarf are still offered", opts("outer").includes("coat-00001")
+    && opts("neck").includes("scarf-0001"), {o: opts("outer"), n: opts("neck")});
+  ev(`outfitLog=[{day:${JSON.stringify(back(9))},occasion:null,temp:3,peak:3,rain:0,wind:0,
+      picks:{bottoms:"trous-grey"},chose:[],at:1}]`);
+  open(D);
+  check("a hand-logged day long before does not", opts("bottoms").includes("trous-grey"));
+  // A hand-logged day the laundry also has: counted once.
+  ev(`outfitLog=[{day:${JSON.stringify(back(3))},occasion:null,temp:3,peak:3,rain:0,wind:0,
+      picks:{base:"tee-000001"},chose:[],at:1}]`);
+  setWears([{itemId: "tee-000001", wornAt: noon(back(3))}]);
+  open(D);
+  check("a day in both the log and the laundry counts once", opts("base").includes("tee-000001"));
+  ev("outfitLog=[]"); setWears([]);
+
+  // A trip: packed qty 1 of two tees, worn the day before → not offered.
+  ev(`trips=[{id:"trp-1",title:"Away",start:${JSON.stringify(back(5))},end:${JSON.stringify(back(1))},lat:35.6,lon:139.7,
+      packed:[{id:"tee-000001",qty:1},{id:"cargo-blk1",qty:1},{id:"scarf-0001",qty:1}]}]`);
+  setWears([{itemId: "tee-000001", wornAt: noon(back(3))}]);
+  open(D);
+  check("on a trip the packed count decides", !opts("base").includes("tee-000001"), opts("base"));
+  check("on a trip only packed accessories", JSON.stringify(opts("neck")) === '["scarf-0001"]' && !opts("belt").length,
+    {neck: opts("neck"), belt: opts("belt")});
+  ev("trips=[]"); setWears([]);
+
+  // Edit keeps a dirty pick it already holds.
+  ev(`outfitLog=[{day:${JSON.stringify(D)},occasion:null,temp:3,peak:3,rain:0,wind:0,
+      picks:{bottoms:"cargo-blk1"},chose:[],at:1}]`);
+  setWears([{itemId: "cargo-blk1", wornAt: noon(back(3))}]);
+  ev(`editHistDay(${JSON.stringify(D)})`);
+  const sel = w.document.querySelector('[data-hslot="bottoms"]');
+  check("an edit keeps a pick dirty that day", sel.value === "cargo-blk1" &&
+    sel.selectedOptions[0].textContent === "black cargo pants", sel.value);
+  w.document.getElementById("histEditCancel").click();
+  ev("outfitLog=[]"); setWears([]);
+
+  // Accessories: rows, saved, listed.
+  open(D);
+  check("accessory rows are offered", opts("neck").includes("scarf-0001") && opts("belt").includes("belt-00001"));
+  ev(`histDraft.bottoms="trous-grey"; histDraft.neck="scarf-0001"; histDraft.belt="belt-00001"`);
+  await ev("saveHistEdit()"); for (let i = 0; i < 5; i++) await drain();
+  const e = log().find(x => x.day === D);
+  check("accessories are saved", e && e.picks.neck === "scarf-0001" && e.picks.belt === "belt-00001", e);
+  check("and are their own picks", e && e.chose.includes("neck") && e.chose.includes("belt"), e && e.chose);
+  const row = w.document.querySelector(`[data-hday="${D}"]`);
+  check("and listed", row && /plaid wool scarf/.test(row.textContent) && /brown leather belt/.test(row.textContent));
+
+  // "Wearing it": the entry keeps accessories, and what was served marks none of them.
+  const entry = JSON.parse(ev(`JSON.stringify(makeEntry({occasion:"off",temp:3,peak:5,rain:0,wind:0},
+    {bottoms:"trous-grey",neck:"scarf-0001",umbrella:null},{bottoms:"trous-grey",neck:"scarf-0001"}))`));
+  check("Wearing it logs accessories", entry.picks.neck === "scarf-0001" && !("umbrella" in entry.picks), entry);
+  check("served accessories are not choices", entry.chose.length === 0, entry.chose);
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

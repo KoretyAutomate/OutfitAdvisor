@@ -94,6 +94,7 @@ object OutfitLog {
         return prune(all, today, nowMs)
     }
 
-    private val SLOTS = listOf("inner", "base", "mid", "outer", "bottoms", "footwear")
+    private val SLOTS = listOf("inner", "base", "mid", "outer", "bottoms", "footwear",
+        "belt", "neck", "head", "hands", "umbrella")   // twin of LOG_SLOTS and taste.SLOTS
     private val OCCASIONS = setOf("office", "wfh", "off")
 }

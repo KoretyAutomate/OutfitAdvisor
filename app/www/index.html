@@ -2029,7 +2029,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.72";
+const WEB_BUILD="1.73";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -5575,7 +5575,8 @@ const liveSwaps=()=>{
    record — so a crash between the two heals itself. Twin of the queue the
    notification's "Wearing it" writes: FeedbackReceiver.kt (oa.nativeOutfits). */
 const OUTFIT_KEY="oa.outfitlog", OUTFIT_KEEP_DAYS=120, OUTFIT_MAX=90, OUTFIT_BYTES=48000;
-const LOG_SLOTS=["inner","base","mid","outer","bottoms","footwear"];
+// Accessories too (user, 2026-12-29). Twins: OutfitLog.kt SLOTS, taste.SLOTS.
+const LOG_SLOTS=["inner","base","mid","outer","bottoms","footwear",...ACC_SLOTS];
 let outfitLog=[];        // [{day, occasion, temp, peak, rain, wind, picks, chose, at}], by day
 let outfitSeen=new Set();   // notification queue entries folded in (oa.nativeOutfitsSeen)
 let woreEntry=null;      // today's log entry, as today's record holds it
@@ -5713,20 +5714,37 @@ function editHistDay(day){
   $("histAddHead").hidden=true;
   histSlots(e);
 }
-/* One row per slot: every garment that can fill it, available or not — this is
-   about a day gone by, not what is clean now. A garment since removed stays as it
-   was until changed. */
-/* The suitcase of a packed trip that covers `day`, as a Set of ids, or null: on a
-   trip day only what was packed could have been worn (user, 2026-12-29). */
-function packedOn(day){
-  const t=day&&trips.find(x=>x.packed&&x.packed.length&&x.start<=day&&day<=x.end);
-  return t?new Set(t.packed.map(p=>p.id)):null;
+/* The packed trip that covers `day`, or null: on a trip day only what was packed
+   could have been worn (user, 2026-12-29). */
+function tripOn(day){
+  return (day&&trips.find(x=>x.packed&&x.packed.length&&x.start<=day&&day<=x.end))||null;
 }
+/* How many of a garment were still in the wash when `day` began (user, 2026-12-29:
+   "Pants has option which I already wore"): the laundry's own record — a wear held
+   until it is washed and dry, or COOLDOWN_DAYS — plus the days logged here by hand,
+   which never reach the laundry. Never-washed garments are never held. */
+function dirtyOn(id,day){
+  if(!washesId(id)) return 0;
+  const t=new Date(day+"T00:00:00").getTime(), from=isoAdd(day,-COOLDOWN_DAYS);
+  const mine=wearLog.filter(w=>w.itemId===id), seen=new Set(mine.map(w=>dayISO(w.wornAt)));
+  return mine.filter(w=>dayISO(w.wornAt)<day&&freeAt(w)>t).length
+    +outfitLog.filter(e=>e.day<day&&e.day>=from&&!seen.has(e.day)&&Object.values(e.picks||{}).includes(id)).length;
+}
+/* Could it have been worn that day: one clean, of those owned, or packed on a trip. */
+function cleanOn(it,day,trip){
+  const p=trip&&trip.packed.find(x=>x.id===it.id);
+  if(trip&&!p) return false;
+  const have=p?Math.max(1,Math.min(p.qty||1,it.count||1)):(it.count||1);
+  return have-dirtyOn(it.id,day)>0;
+}
+/* One row per slot, every accessory included: the garments that could fill it on
+   the day picked — clean THAT day (not now), and from the suitcase on a trip day.
+   What the day already holds stays until changed. */
 function histSlots(e){
-  const bag=packedOn(e.day);
+  const trip=tripOn(e.day);
   $("histEditList").innerHTML=LOG_SLOTS.map(slot=>{
     const cur=e.picks[slot]||"";
-    const options=closet.filter(i=>normRoles(i.roles,i.category).includes(slot)&&(!bag||bag.has(i.id)));
+    const options=closet.filter(i=>normRoles(i.roles,i.category).includes(slot)&&cleanOn(i,e.day,trip));
     // What the day already holds stays as it was until changed: a garment since
     // removed, or one logged on a trip day that was not in the suitcase.
     const gone=cur&&!options.some(o=>o.id===cur)?`<option value="${esc(cur)}" selected>${esc(histName(cur))}</option>`:"";
@@ -5776,9 +5794,10 @@ function openHistAdd(){
   // what was picked wherever that day could still have held it.
   inp.onchange=()=>{
     kind();
-    const bag=packedOn(inp.value);
+    const trip=tripOn(inp.value);
     histEditing.day=inp.value;
-    histEditing.picks=Object.fromEntries(Object.entries(histDraft).filter(([,id])=>id&&(!bag||bag.has(id))));
+    histEditing.picks=Object.fromEntries(Object.entries(histDraft).filter(([,id])=>{
+      const it=id&&closet.find(i=>i.id===id); return it&&cleanOn(it,inp.value,trip); }));
     histDraft={};
     histSlots(histEditing);
   };

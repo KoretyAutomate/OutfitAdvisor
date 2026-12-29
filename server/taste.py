@@ -27,9 +27,14 @@ import logging
 import math
 from dataclasses import replace
 
+from vocab import ACCESSORY_SLOTS
+
 log = logging.getLogger("outfit-advisor")
 
-SLOTS = ("inner", "base", "mid", "outer", "bottoms", "footwear")
+# Accessories too (user, 2026-12-29: "Accessories are missing"): accessories.dress ranks
+# them by the same priority, so the scarf they reach for comes first when one is wanted.
+CLOTHES = ("inner", "base", "mid", "outer", "bottoms", "footwear")
+SLOTS = (*CLOTHES, *ACCESSORY_SLOTS)
 VISIBLE = ("base", "mid", "outer", "bottoms", "footwear")
 OCCASIONS = ("office", "wfh", "off")
 MAX_ENTRIES = 90         # the phone's cap; the bytes cap (48 KB) is the phone's too
@@ -209,7 +214,7 @@ def build(worn: list, closet: list, recent: dict, occasion: str | None, temp: fl
         total, days = total + wt, days + 1
         for s, i in mine:
             items[(i, s)] = items.get((i, s), 0.0) + wt * (1.5 if s in e["chose"] else 1.0)
-        for k in _pairs(sorted(mine, key=lambda x: SLOTS.index(x[0]))):
+        for k in _pairs(sorted(mine, key=lambda x: SLOTS.index(x[0]))):   # VISIBLE only: pairs stay clothes
             chosen = k[0][0] in e["chose"] or k[1][0] in e["chose"]
             pairs[k] = pairs.get(k, 0.0) + wt * (1.5 if chosen else 1.0)
     return Taste(_norm(items, lambda k: k[1]), _norm(pairs, lambda k: (k[0][0], k[1][0])),

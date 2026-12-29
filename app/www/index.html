@@ -5705,7 +5705,7 @@ function editHistDay(day){
   }
   const e=outfitLog.find(x=>x.day===day);
   if(!e) return;
-  histAdding=false; histSession++; histAddBusy=0; $("histEditSave").disabled=false;
+  histAdding=false; histSession++; histAddBusy=0; histLock(false);
   histEditing=e; histDraft={...e.picks};
   $("histEditTitle").textContent=`What did you wear — ${histDate(day)}?`;
   $("histEditNote").textContent="Change the lines that are wrong. This only changes what the advisor "+
@@ -5744,13 +5744,18 @@ function histSlots(e){
    log changes. */
 const HIST_ADD_DAYS=TRIP_KEEP_DAYS;
 let histAdding=false, histAddBusy=0;   // the session whose lookup is in flight, or 0
+/* The whole form, frozen while a lookup runs: what is saved is what is on screen. */
+function histLock(on){
+  $("histEditWrap").querySelectorAll("#histAddHead input,#histAddHead select,#histEditList select,#histEditSave")
+    .forEach(x=>{ x.disabled=on; });
+}
 let histSession=0;   // bumped by every open and dismissal: a lookup that outlives its sheet is dropped
 function histAddRange(today=todayISO()){ return {min:isoAdd(today,-HIST_ADD_DAYS), max:isoAdd(today,-1)}; }
 function openHistAdd(){
   const {min,max}=histAddRange(), have=new Set(outfitLog.map(e=>e.day));
   let day=max;
   for(let d=max;d>=min;d=isoAdd(d,-1)) if(!have.has(d)){ day=d; break; }   // the latest day missing
-  histAdding=true; histSession++; histAddBusy=0; $("histEditSave").disabled=false;
+  histAdding=true; histSession++; histAddBusy=0; histLock(false);
   histEditing={day,picks:{},chose:[]}; histDraft={};
   $("histEditTitle").textContent="Add a day you didn't log";
   $("histEditNote").textContent="Pick the day and what you wore. That day's weather is looked up for you. "+
@@ -5800,7 +5805,7 @@ async function saveHistAdd(){
     $("histEditErr").textContent=full; return;
   }
   const mine=histSession;
-  histAddBusy=mine; $("histEditSave").disabled=true;
+  histAddBusy=mine; histLock(true);
   $("histEditErr").textContent="Looking up that day's weather…";
   try{
     const ctx=await pastContext(day,$("histAddKind").value);
@@ -5819,7 +5824,7 @@ async function saveHistAdd(){
   }catch(err){
     if(mine!==histSession) return;
     $("histEditErr").textContent=(err&&err.message)||"Couldn't get that day's weather. Try again in a moment.";
-  }finally{ if(histAddBusy===mine){ histAddBusy=0; $("histEditSave").disabled=false; } }
+  }finally{ if(histAddBusy===mine){ histAddBusy=0; histLock(false); } }
 }
 /* The sheet's picks, or null with the reason shown. */
 function histPicks(){

@@ -118,6 +118,8 @@ function meteo(day) {
   day.value = d2; fail = true;
   await save();
   check("a weather failure saves nothing", log().length === 1 && shown() && err().length > 0, err());
+  check("and the form can be changed again", [...w.document.querySelectorAll(
+    "#histAddDay,#histAddKind,#histEditList select,#histEditSave")].every(x => !x.disabled));
   fail = false; asked.length = 0;
 
   // Saved.
@@ -167,6 +169,9 @@ function meteo(day) {
   ev(`histDraft.base="tee-000001"`);
   const slow = ev("saveHistEdit()");
   await drain();
+  const ctl = () => [...w.document.querySelectorAll("#histAddDay,#histAddKind,#histEditList select,#histEditSave")];
+  check("the form is frozen while the weather loads", ctl().length >= 4 && ctl().every(x => x.disabled),
+    ctl().map(x => x.id || x.dataset.hslot));
   w.document.getElementById("histEditCancel").click();
   ev("openHistAdd()");
   w.document.getElementById("histAddDay").value = d9;

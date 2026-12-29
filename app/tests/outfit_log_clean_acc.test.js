@@ -245,6 +245,15 @@ const CLOSET = [
   open(D);
   check("a day added by hand still holds it", !opts("bottoms").includes("trous-grey"), opts("bottoms"));
   ev(`washedSince=Date.now()-60*86400000; outfitLog=[]`);
+  // History begun partway through the day of the wear: that day is not covered.
+  ev(`washedSince=new Date(${JSON.stringify(back(3))}+"T15:00:00").getTime(); outfitLog=[{day:${JSON.stringify(back(3))},
+      occasion:null,temp:3,peak:3,rain:0,wind:0,picks:{bottoms:"trous-grey"},chose:[],at:1}]`);
+  open(D);
+  check("a wear on the day history began is not assumed unwashed", opts("bottoms").includes("trous-grey"), opts("bottoms"));
+  ev(`washedSince=new Date(${JSON.stringify(back(3))}+"T00:00:00").getTime()`);
+  open(D);
+  check("a day covered from midnight is", !opts("bottoms").includes("trous-grey"), opts("bottoms"));
+  ev("outfitLog=[]");
   // Older than the 40-day history (kept 200 days): no record is no evidence.
   ev(`washedSince=Date.now()-200*86400000`);
   const old = back(70);
@@ -317,6 +326,21 @@ const CLOSET = [
   check("a restart reads the history back", w2.eval("JSON.stringify(washedLog)") === '[{"itemId":"x","wornAt":1,"freeAt":2}]',
     w2.eval("JSON.stringify(washedLog)"));
   check("and when it began", w2.eval("washedSince") === 12345);
+  // Units from before unitAt that share one time are set apart on load, and kept apart.
+  const T0 = Date.now() - 3 * 86400000;
+  const w4 = new JSDOM(fs.readFileSync(HTML, "utf8"), {runScripts: "dangerously", url: "https://localhost/",
+    pretendToBeVisual: true, beforeParse(win) {
+      win.localStorage.setItem("oa.closet", JSON.stringify(CLOSET));
+      win.localStorage.setItem("oa.wearlog", JSON.stringify([{itemId: "tee-000001", wornAt: T0, marked: true},
+        {itemId: "tee-000001", wornAt: T0, marked: true}, {itemId: "cargo-blk1", wornAt: T0}])); }}).window;
+  await w4.eval("appReady");
+  const wl4 = JSON.parse(w4.eval("JSON.stringify(wearLog)"));
+  check("legacy shared times are set apart on load", wl4.length === 3 && new Set(wl4.map(x => x.itemId + "@" + x.wornAt)).size === 3
+    && wl4.filter(x => x.wornAt === T0).length === 2, wl4);
+  check("and saved so", JSON.parse(w4.localStorage.getItem("oa.wearlog")).filter(x => x.wornAt === T0).length === 2);
+  w4.eval(`for(const w of wearLog) w.washedAt=Date.now()-2000, w.driedAt=Date.now()-1000`);
+  await w4.eval("saveCloset()");
+  check("both tees reach the history", JSON.parse(w4.eval("JSON.stringify(washedLog)")).filter(x => x.itemId === "tee-000001").length === 2);
   const w3 = new JSDOM(fs.readFileSync(HTML, "utf8"), {runScripts: "dangerously", url: "https://localhost/",
     pretendToBeVisual: true}).window;
   await w3.eval("appReady");

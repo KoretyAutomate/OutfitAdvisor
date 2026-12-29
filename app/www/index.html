@@ -5762,7 +5762,10 @@ function tripOn(day){
    home did not go in the suitcase, which held only clean units. */
 function dirtyOn(id,day,since=""){
   if(!washesId(id)) return 0;
-  const t=new Date(day+"T00:00:00").getTime(), from=isoAdd(day,-COOLDOWN_DAYS), known=dayISO(washedFrom());
+  const t=new Date(day+"T00:00:00").getTime(), from=isoAdd(day,-COOLDOWN_DAYS);
+  // The first WHOLE day washedLog has covered: on the day it began, a wear could
+  // have been washed in the hours before, and that release was never kept.
+  const known=dayISO(washedFrom()+DAY_MS-1);
   const live=wearLog.filter(w=>w.itemId===id), liveAt=new Set(live.map(w=>w.wornAt));
   const recs=[...live.map(w=>({wornAt:w.wornAt,freeAt:freeAt(w),marked:!!w.marked})),
               ...washedLog.filter(w=>w.itemId===id&&!liveAt.has(w.wornAt))].filter(r=>dayISO(r.wornAt)>=since);
@@ -7309,6 +7312,13 @@ async function load(){
   catch(e){ laundry={dryHours:24,splits:["colour"],loads:cleanLoads(null)}; }
   try{ closet=(JSON.parse(await prefGet("oa.closet","[]"))||[]).map(migrateItem); }catch(e){ closet=[]; }
   try{ wearLog=JSON.parse(await prefGet("oa.wearlog","[]"))||[]; }catch(e){ wearLog=[]; }
+  // Before unitAt, units put in together shared one (itemId, wornAt): apart by a
+  // millisecond each, so washedLog keeps every one of them (releaseWears).
+  { const seen=new Set(); let moved=false;
+    for(const w of wearLog){ if(!w||!w.itemId) continue;
+      while(seen.has(w.itemId+"@"+w.wornAt)){ w.wornAt--; moved=true; }
+      seen.add(w.itemId+"@"+w.wornAt); }
+    if(moved) await prefSet("oa.wearlog",JSON.stringify(wearLog)); }
   try{ const v=+(await prefGet("oa.washedSince",""));
        if(Number.isFinite(v)&&v>0) washedSince=v; else await prefSet("oa.washedSince",String(washedSince)); }
   catch(e){}

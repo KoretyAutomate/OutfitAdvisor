@@ -189,6 +189,29 @@ const CLOSET = [
   check("and the day before stays dirty", !opts("bottoms").includes("trous-grey"), opts("bottoms"));
   ev("washedLog=[]; outfitLog=[]"); setWears([]);
 
+  // Two tees put in the laundry by hand together, released today: both dirty before —
+  // on a day the log has (for other clothes), so only `marked` says they count.
+  ev(`washedLog=[]; outfitLog=[{day:${JSON.stringify(back(3))},occasion:null,temp:3,peak:3,rain:0,wind:0,
+      picks:{bottoms:"cargo-brn1"},chose:[],at:1}]`); setWears([]);
+  ev(`setWaiting(closet.find(i=>i.id==="tee-000001"),2,${noon(back(3))})`);
+  check("two units put in together get distinct times",
+    ev("new Set(wearLog.map(w=>w.wornAt)).size") === 2 && ev("wearLog.length") === 2);
+  ev(`setWaiting(closet.find(i=>i.id==="tee-000001"),0)`);
+  check("both released into the history", ev("washedLog.length") === 2);
+  open(D);
+  check("so neither tee was clean the day before", !opts("base").includes("tee-000001"), opts("base"));
+  ev("washedLog=[]"); setWears([]);
+  // A Wearing-it day corrected from one pair of trousers to another: the log decides.
+  ev(`outfitLog=[{day:${JSON.stringify(back(3))},occasion:null,temp:3,peak:3,rain:0,wind:0,
+      picks:{bottoms:"trous-grey"},chose:[],at:1}]`);
+  setWears([{itemId: "trous-grey", wornAt: noon(back(3))}]);
+  ev(`editHistDay(${JSON.stringify(back(3))})`);
+  await ev(`histDraft.bottoms="cargo-brn1"; saveHistEdit()`); await drain();
+  open(D);
+  check("a corrected day frees what it no longer lists", opts("bottoms").includes("trous-grey"), opts("bottoms"));
+  check("and holds what it now lists", !opts("bottoms").includes("cargo-brn1"), opts("bottoms"));
+  ev("outfitLog=[]; washedLog=[]"); setWears([]);
+
   ev("washedLog=[]"); setWears([{itemId: "coat-00001", wornAt: noon(back(3))}]);
   await ev("saveCloset()");
   check("a never-washed wear is not kept as history", ev("washedLog.length") === 0 && ev("wearLog.length") === 0);
@@ -227,7 +250,6 @@ const CLOSET = [
   const e = log().find(x => x.day === D);
   check("accessories are saved", e && e.picks.neck === "scarf-0001" && e.picks.belt === "belt-00001", e);
   check("and are their own picks", e && e.chose.includes("neck") && e.chose.includes("belt"), e && e.chose);
-  check("an added day is marked as never in the laundry", e && e.hand === true, e);
   const row = w.document.querySelector(`[data-hday="${D}"]`);
   check("and listed", row && /plaid wool scarf/.test(row.textContent) && /brown leather belt/.test(row.textContent));
 

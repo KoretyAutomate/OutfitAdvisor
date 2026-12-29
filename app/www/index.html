@@ -1734,7 +1734,7 @@ function releaseWears(gone,now=Date.now()){
   for(const w of gone){
     if(!washesId(w.itemId)) continue;
     washedLog=washedLog.filter(x=>!(x.itemId===w.itemId&&x.wornAt===w.wornAt));
-    washedLog.push({itemId:w.itemId,wornAt:w.wornAt,freeAt:Math.min(freeAt(w),now)});
+    washedLog.push({itemId:w.itemId,wornAt:w.wornAt,freeAt:Math.min(freeAt(w),now),...(w.marked?{marked:true}:{})});
   }
   washedLog=washedLog.filter(w=>w.wornAt>=now-WASHED_KEEP_DAYS*DAY_MS);
 }
@@ -5741,22 +5741,29 @@ function tripOn(day){
   return (day&&trips.find(x=>x.packed&&x.packed.length&&x.start<=day&&day<=x.end))||null;
 }
 /* How many of a garment were still in the wash when `day` began (user, 2026-12-29:
-   "Pants has option which I already wore"): the laundry's record — the live queue
-   and what it has released (washedLog), each wear held from the day it was worn
-   until washed and dry, or COOLDOWN_DAYS — plus the days added here by hand
-   (`hand`), the only log days that never reached the laundry; a hand day the
-   laundry also holds counts once. Never-washed garments are never held. */
+   "Pants has option which I already wore").
+   - The days it was WORN come from this log, corrections included: a day changed
+     from A to B wore B. Each counts until that day's laundry record says it was
+     washed and dry before `day` — or, with no record (a day added by hand, a
+     garment swapped in by an edit), for COOLDOWN_DAYS, as the laundry would.
+   - The laundry adds what the log cannot know: units put in by hand (`marked`),
+     and wears on days the log has no entry for.
+   The laundry is the live queue plus what it released (washedLog); a record in
+   both (a wash undone) counts once. Never-washed garments are never held. */
 function dirtyOn(id,day){
   if(!washesId(id)) return 0;
   const t=new Date(day+"T00:00:00").getTime(), from=isoAdd(day,-COOLDOWN_DAYS);
-  // One record per wear: the live one wins over its archived copy (a wash undone).
-  const live=wearLog.filter(w=>w.itemId===id), at=new Set(live.map(w=>w.wornAt));
-  const mine=[...live.map(w=>({wornAt:w.wornAt,freeAt:freeAt(w)})),
-              ...washedLog.filter(w=>w.itemId===id&&!at.has(w.wornAt))];
-  const seen=new Set(mine.map(w=>dayISO(w.wornAt)));
-  return mine.filter(w=>dayISO(w.wornAt)<day&&w.freeAt>t).length
-    +outfitLog.filter(e=>e.hand&&e.day<day&&e.day>=from&&!seen.has(e.day)
-                     &&Object.values(e.picks||{}).includes(id)).length;
+  const live=wearLog.filter(w=>w.itemId===id), liveAt=new Set(live.map(w=>w.wornAt));
+  const recs=[...live.map(w=>({wornAt:w.wornAt,freeAt:freeAt(w),marked:!!w.marked})),
+              ...washedLog.filter(w=>w.itemId===id&&!liveAt.has(w.wornAt))];
+  const logged=new Set(outfitLog.map(e=>e.day));
+  let n=recs.filter(r=>dayISO(r.wornAt)<day&&r.freeAt>t&&(r.marked||!logged.has(dayISO(r.wornAt)))).length;
+  for(const e of outfitLog){
+    if(!(e.day<day&&e.day>=from)||!Object.values(e.picks||{}).includes(id)) continue;
+    const that=recs.filter(r=>!r.marked&&dayISO(r.wornAt)===e.day);
+    if(!that.length||that.some(r=>r.freeAt>t)) n++;
+  }
+  return n;
 }
 /* Could it have been worn that day: one clean, of those owned, or packed on a trip. */
 function cleanOn(it,day,trip){
@@ -5876,8 +5883,7 @@ async function saveHistAdd(){
     const ctx=await pastContext(day,$("histAddKind").value);
     if(mine!==histSession) return;     // dismissed, or another day opened, while it looked
     // Nothing was served that day: every line is their own choice.
-    // `hand`: this day never reached the laundry (dirtyOn).
-    const e={day,...ctx,picks,chose:LOG_SLOTS.filter(s=>picks[s]),at:Date.now(),hand:true};
+    const e={day,...ctx,picks,chose:LOG_SLOTS.filter(s=>picks[s]),at:Date.now()};
     if(!kept(e)){ $("histEditErr").textContent=full; return; }
     putEntry(e);
     // Closed BEFORE the writes: a sheet opened while they run is not this one's to close.
@@ -7707,6 +7713,14 @@ $("dirtyBtn").onclick=()=>{
 $("dirtyCancel").onclick=()=>$("dirtyWrap").classList.remove("show");
 $("dirtyWrap").onclick=e=>{ if(e.target===$("dirtyWrap")) $("dirtyWrap").classList.remove("show"); };
 /* Applies one garment's new count; returns how many units changed hands. */
+/* A time for a unit put in by hand that no other record of this garment has:
+   (itemId, wornAt) is what tells one laundry record from another (releaseWears,
+   dirtyOn), and two units put in together would otherwise share it. */
+function unitAt(id,now){
+  const taken=new Set([...wearLog,...washedLog].filter(w=>w.itemId===id).map(w=>w.wornAt));
+  let t=now; while(taken.has(t)) t--;
+  return t;
+}
 function setWaiting(it,n,now=Date.now()){
   n=Math.max(0,Math.min(it.count,n|0));
   const waiting=waitingWears(it.id,now);
@@ -7730,11 +7744,11 @@ function setWaiting(it,n,now=Date.now()){
   for(const w of drying){
     if(k<=0) break;
     delete w.washedAt;
-    if(freeAt(w)<=now){ w.wornAt=now; w.marked=true; }
+    if(freeAt(w)<=now){ w.wornAt=unitAt(it.id,now); w.marked=true; }
     k--;
   }
   // Then clean units — never more than the garment has free.
-  for(;k>0&&heldAt(it.id,now).length<it.count;k--) wearLog.push({itemId:it.id,wornAt:now,marked:true});
+  for(;k>0&&heldAt(it.id,now).length<it.count;k--) wearLog.push({itemId:it.id,wornAt:unitAt(it.id,now),marked:true});
   return changed;
 }
 $("dirtySave").onclick=async()=>{

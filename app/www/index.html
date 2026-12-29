@@ -5809,10 +5809,11 @@ async function saveHistAdd(){
     const e={day,...ctx,picks,chose:LOG_SLOTS.filter(s=>picks[s]),at:Date.now()};
     if(!kept(e)){ $("histEditErr").textContent=full; return; }
     putEntry(e);
+    // Closed BEFORE the writes: a sheet opened while they run is not this one's to close.
     histEditing=null; histDraft=null; histAdding=false;
+    $("histEditWrap").classList.remove("show");
     await saveOutfitLog();
     await savePushPayload();
-    $("histEditWrap").classList.remove("show");
     renderHistory();
     toast(`${histDate(day)} added — the advisor learns from it now`);
   }catch(err){

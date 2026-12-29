@@ -196,6 +196,25 @@ function meteo(day) {
   w.fetch = plain;
   await save();
   check("the next sheet then saves its own day", log().some(x => x.day === d9) && !log().some(x => x.day === d8));
+  // A slow write after the weather came back: a sheet opened meanwhile stays open.
+  let release3; const gate3 = new Promise(r => { release3 = r; });
+  const pset = w.eval("prefSet");
+  w.prefSet = async (k, v) => { if (k === "oa.outfitlog") await gate3; return pset(k, v); };
+  const d12 = back(12);
+  ev("openHistAdd()");
+  w.document.getElementById("histAddDay").value = d12;
+  ev(`histDraft.base="tee-000001"`);
+  const slow3 = ev("saveHistEdit()");
+  for (let i = 0; i < 5; i++) await drain();
+  ev("openHistAdd()");
+  w.document.getElementById("histAddDay").value = back(13);
+  ev(`histDraft.base="tee-000002"`);
+  release3(); await slow3; for (let i = 0; i < 5; i++) await drain();
+  w.prefSet = pset;
+  check("a slow save leaves a sheet opened meanwhile open with its picks",
+    shown() && ev("histAdding") && ev("histDraft.base") === "tee-000002", log().map(x => x.day));
+  check("and its own day is kept", log().some(x => x.day === d12));
+  w.document.getElementById("histEditCancel").click();
 
   // A full log: a day older than all of it would be pruned at once, so it is refused.
   // Within 30 days only the 48 KB cap can do that: 29 newer days, each 1.7 KB.

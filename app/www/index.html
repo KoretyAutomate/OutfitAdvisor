@@ -1396,8 +1396,8 @@ async function geocode(city){
   const pick=tier[0]||all[0];
   return {...pick, alts:tier.length?tier:[pick], all};
 }
-/* `day` (YYYY-MM-DD): that one day instead of today — Open-Meteo keeps about three
-   months behind today, which is how far back a missed day can be logged. */
+/* `day` (YYYY-MM-DD): that one day instead of today, for a missed day logged later
+   (Open-Meteo keeps about three months behind today). */
 async function fetchWeatherLocal(lat,lon,day=null){
   const u=`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`+
     `&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,`+
@@ -5705,7 +5705,7 @@ function editHistDay(day){
   }
   const e=outfitLog.find(x=>x.day===day);
   if(!e) return;
-  histAdding=false;
+  histAdding=false; histSession++; histAddBusy=0; $("histEditSave").disabled=false;
   histEditing=e; histDraft={...e.picks};
   $("histEditTitle").textContent=`What did you wear — ${histDate(day)}?`;
   $("histEditNote").textContent="Change the lines that are wrong. This only changes what the advisor "+
@@ -5739,15 +5739,18 @@ function histSlots(e){
 /* A day with no log (user, 2026-12-29: "I need ability to add what I wore on the
    day I don't have a log"). Yesterday back to HIST_ADD_DAYS ago: today is the
    outfit card's (launch drops a today entry that today's record does not hold),
-   and Open-Meteo has no weather further back. Like an edit, only the log changes. */
-const HIST_ADD_DAYS=90;
-let histAdding=false, histAddBusy=false;
+   and further back the trips that say where they were are gone (saveTrips keeps
+   TRIP_KEEP_DAYS), so a day away would get home's weather. Like an edit, only the
+   log changes. */
+const HIST_ADD_DAYS=TRIP_KEEP_DAYS;
+let histAdding=false, histAddBusy=0;   // the session whose lookup is in flight, or 0
+let histSession=0;   // bumped by every open and dismissal: a lookup that outlives its sheet is dropped
 function histAddRange(today=todayISO()){ return {min:isoAdd(today,-HIST_ADD_DAYS), max:isoAdd(today,-1)}; }
 function openHistAdd(){
   const {min,max}=histAddRange(), have=new Set(outfitLog.map(e=>e.day));
   let day=max;
   for(let d=max;d>=min;d=isoAdd(d,-1)) if(!have.has(d)){ day=d; break; }   // the latest day missing
-  histAdding=true;
+  histAdding=true; histSession++; histAddBusy=0; $("histEditSave").disabled=false;
   histEditing={day,picks:{},chose:[]}; histDraft={};
   $("histEditTitle").textContent="Add a day you didn't log";
   $("histEditNote").textContent="Pick the day and what you wore. That day's weather is looked up for you. "+
@@ -5778,7 +5781,7 @@ async function pastContext(day,occasion){
           rain:Number(w.rain)||0, wind:Number(w.wind)||0};
 }
 async function saveHistAdd(){
-  if(histAddBusy) return;
+  if(histAddBusy===histSession) return;
   const day=$("histAddDay").value, {min,max}=histAddRange();
   if(!day||day<min||day>max){
     $("histEditErr").textContent=`Pick a day from ${histDate(min)} to yesterday.`; return;
@@ -5787,12 +5790,25 @@ async function saveHistAdd(){
     $("histEditErr").textContent=`${histDate(day)} is already in the list — use its Edit button.`; return;
   }
   const picks=histPicks(); if(!picks) return;
-  histAddBusy=true; $("histEditSave").disabled=true;
+  // The log keeps OUTFIT_MAX days and OUTFIT_BYTES: a day older than all of a full
+  // log would be pruned the moment it was saved. Checked with a stand-in first, so
+  // no weather is asked for a day that cannot be kept, and again with the real entry.
+  const kept=e=>pruneOutfitLog([...outfitLog,e]).some(x=>x.day===day);
+  const full=`The list is full and ${histDate(day)} is older than every day in it — `+
+    "delete an old day first, or pick a later one.";
+  if(!kept({day,temp:0,peak:0,rain:0,wind:0,occasion:null,picks,chose:[],at:0})){
+    $("histEditErr").textContent=full; return;
+  }
+  const mine=histSession;
+  histAddBusy=mine; $("histEditSave").disabled=true;
   $("histEditErr").textContent="Looking up that day's weather…";
   try{
     const ctx=await pastContext(day,$("histAddKind").value);
+    if(mine!==histSession) return;     // dismissed, or another day opened, while it looked
     // Nothing was served that day: every line is their own choice.
-    putEntry({day,...ctx,picks,chose:LOG_SLOTS.filter(s=>picks[s]),at:Date.now()});
+    const e={day,...ctx,picks,chose:LOG_SLOTS.filter(s=>picks[s]),at:Date.now()};
+    if(!kept(e)){ $("histEditErr").textContent=full; return; }
+    putEntry(e);
     histEditing=null; histDraft=null; histAdding=false;
     await saveOutfitLog();
     await savePushPayload();
@@ -5800,8 +5816,9 @@ async function saveHistAdd(){
     renderHistory();
     toast(`${histDate(day)} added — the advisor learns from it now`);
   }catch(err){
+    if(mine!==histSession) return;
     $("histEditErr").textContent=(err&&err.message)||"Couldn't get that day's weather. Try again in a moment.";
-  }finally{ histAddBusy=false; $("histEditSave").disabled=false; }
+  }finally{ if(histAddBusy===mine){ histAddBusy=0; $("histEditSave").disabled=false; } }
 }
 /* The sheet's picks, or null with the reason shown. */
 function histPicks(){
@@ -8041,8 +8058,9 @@ $("histBtn").onclick=()=>openHistory();
 $("histDone").onclick=()=>$("histWrap").classList.remove("show");
 $("histAdd").onclick=()=>openHistAdd();
 $("histWrap").onclick=e=>{ if(e.target===$("histWrap")) $("histWrap").classList.remove("show"); };
-$("histEditCancel").onclick=()=>$("histEditWrap").classList.remove("show");
-$("histEditWrap").onclick=e=>{ if(e.target===$("histEditWrap")) $("histEditWrap").classList.remove("show"); };
+const histDismiss=()=>{ histSession++; $("histEditWrap").classList.remove("show"); };
+$("histEditCancel").onclick=histDismiss;
+$("histEditWrap").onclick=e=>{ if(e.target===$("histEditWrap")) histDismiss(); };
 $("histEditSave").onclick=()=>{ saveHistEdit(); };
 /* "Some of these are in the laundry" (user, 2026-10-16). Every copy of a ticked
    garment goes in: "it's in the laundry" means it can't be worn today, and a second

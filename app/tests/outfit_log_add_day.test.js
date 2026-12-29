@@ -4,13 +4,17 @@
  *
  * Pinned:
  *   - "Add a day you didn't log" opens on the latest day missing, yesterday at most,
- *     90 days back at least; the kind of day follows the office days;
+ *     30 days back at least (trips are kept 30 days: further back a day away would
+ *     get home's weather); the kind of day follows the office days;
  *   - saving looks up THAT day's weather where they were (a trip that covers it, else
  *     home, else the advice's place) and logs the raw felt 08-19 coldest / warmest
  *     hour, rain and wind; every line is their own pick;
  *   - the entry reaches the push snapshot; nothing goes to the laundry;
  *   - refused: a day already logged, today, a day past the window, nothing picked,
- *     one garment twice; a weather failure saves nothing and says why;
+ *     one garment twice; a day a full log would prune at once; a weather failure
+ *     saves nothing and says why;
+ *   - a lookup still running when its sheet is dismissed saves nothing and leaves the
+ *     next sheet alone (pre-push review, 2026-12-29);
  *   - an earlier day's Edit still works after an add.
  *
  * Loads the REAL app/www/index.html in jsdom. Run: npm test
@@ -84,7 +88,7 @@ function meteo(day) {
   check("opens the add sheet", shown() && !w.document.getElementById("histAddHead").hidden);
   check("starts on the latest day not logged", day.value === d2, day.value);
   check("yesterday is the last day offered", day.max === back(1), day.max);
-  check("90 days back is the first", day.min === back(90), day.min);
+  check("30 days back is the first", day.min === back(30), day.min);
   check("kind of day follows the office days", w.document.getElementById("histAddKind").value === "office");
   day.value = back(3); day.dispatchEvent(new w.Event("change"));
   check("kind of day follows the date picked", w.document.getElementById("histAddKind").value !== "office");
@@ -106,9 +110,9 @@ function meteo(day) {
   day.value = today;
   await save();
   check("today is refused", /to yesterday/.test(err()) && log().length === 1, err());
-  day.value = back(91);
+  day.value = back(31);
   await save();
-  check("a day past 90 is refused", /to yesterday/.test(err()) && log().length === 1, err());
+  check("a day past 30 is refused", /to yesterday/.test(err()) && log().length === 1, err());
 
   // Weather down → nothing saved, the sheet stays with a reason.
   day.value = d2; fail = true;
@@ -152,6 +156,61 @@ function meteo(day) {
     asked);
   check("a day at home uses home", asked.some(u => u.includes(`start_date=${d6}`) && u.includes("latitude=51.5")), asked);
   check("both added", log().length === 4, log().map(x => x.day));
+
+  // A lookup that outlives its sheet: dismissed mid-lookup, another day opened.
+  let release; const gate = new Promise(r => { release = r; });
+  const plain = w.fetch;
+  w.fetch = async url => { await gate; return plain(url); };
+  const d8 = back(8), d9 = back(9);
+  ev("openHistAdd()");
+  w.document.getElementById("histAddDay").value = d8;
+  ev(`histDraft.base="tee-000001"`);
+  const slow = ev("saveHistEdit()");
+  await drain();
+  w.document.getElementById("histEditCancel").click();
+  ev("openHistAdd()");
+  w.document.getElementById("histAddDay").value = d9;
+  ev(`histDraft.base="tee-000002"`);
+  check("the next sheet can save while the old lookup runs",
+    !w.document.getElementById("histEditSave").disabled);
+  release(); await slow; for (let i = 0; i < 5; i++) await drain();
+  check("a dismissed lookup saves nothing", !log().some(x => x.day === d8), log().map(x => x.day));
+  check("and leaves the next sheet open with its picks",
+    shown() && ev("histDraft.base") === "tee-000002" && w.document.getElementById("histAddDay").value === d9);
+  // Dismissed with the backdrop and nothing reopened: still nothing saved.
+  let release2; const gate2 = new Promise(r => { release2 = r; });
+  w.fetch = async url => { await gate2; return plain(url); };
+  const d11 = back(11);
+  ev("openHistAdd()");
+  w.document.getElementById("histAddDay").value = d11;
+  ev(`histDraft.base="tee-000001"`);
+  const slow2 = ev("saveHistEdit()");
+  await drain();
+  const wrap = w.document.getElementById("histEditWrap");
+  wrap.dispatchEvent(new w.MouseEvent("click", {bubbles: true}));
+  release2(); await slow2; for (let i = 0; i < 5; i++) await drain();
+  check("dismissed and not reopened: nothing saved", !log().some(x => x.day === d11), log().map(x => x.day));
+  ev("openHistAdd()");
+  w.document.getElementById("histAddDay").value = d9;
+  ev(`histDraft.base="tee-000002"`);
+  w.fetch = plain;
+  await save();
+  check("the next sheet then saves its own day", log().some(x => x.day === d9) && !log().some(x => x.day === d8));
+
+  // A full log: a day older than all of it would be pruned at once, so it is refused.
+  // Within 30 days only the 48 KB cap can do that: 29 newer days, each 1.7 KB.
+  const keep = JSON.stringify(log());
+  const fat = [];
+  for (let n = 1; n <= 29; n++) fat.push({day: back(n), occasion: null, temp: 5, peak: 8, rain: 0, wind: 0,
+    picks: {base: "tee-000001"}, chose: [], at: 1, note: "x".repeat(1600)});
+  ev(`outfitLog=${JSON.stringify(fat.reverse())}`);
+  ev("openHistAdd()"); asked.length = 0;
+  w.document.getElementById("histAddDay").value = back(30);
+  ev(`histDraft.base="tee-000002"`);
+  await save();
+  check("a day a full log would drop at once is refused, no weather asked",
+    /list is full/.test(err()) && shown() && !asked.length && !log().some(x => x.day === back(30)), err());
+  ev(`outfitLog=${keep}`);
 
   // Edit after an add is an edit again, not an add.
   ev(`editHistDay(${JSON.stringify(d2)})`);

@@ -159,6 +159,36 @@ const CLOSET = [
   await ev("saveCloset()");
   open(D);
   check("a hand day the laundry washed before the day is clean", opts("bottoms").includes("trous-grey"), opts("bottoms"));
+  // A wash undone: the restored live wear and its archived copy count once.
+  ev("washedLog=[]; outfitLog=[]");
+  setWears([{itemId: "tee-000001", wornAt: noon(back(3)), washedAt: nowMs - 2 * 3600000, driedAt: nowMs - 3600000}]);
+  await ev("saveCloset()");
+  ev(`wearLog.push({itemId:"tee-000001",wornAt:${noon(back(3))}})`);   // what unwashSteps restores
+  open(D);
+  check("a wash undone counts the wear once (one of two tees clean)", opts("base").includes("tee-000001"), opts("base"));
+  await ev("saveCloset()");
+  ev(`wearLog[0].washedAt=Date.now()-2000; wearLog[0].driedAt=Date.now()-1000`);
+  await ev("saveCloset()");
+  check("washed again: one archived record, replaced", ev("washedLog.length") === 1
+    && ev("washedLog[0].freeAt") > nowMs - 600000, ev("JSON.stringify(washedLog)"));
+  // A drying-time change settles dried wears into the history first.
+  ev("washedLog=[]; laundry.dryHours=1");
+  setWears([{itemId: "trous-grey", wornAt: noon(back(3)), washedAt: nowMs - 2 * 3600000}]);
+  w.document.getElementById("dryHours").value = "24";
+  await w.document.getElementById("dryHours").onchange(); await drain();
+  check("a drying-time change keeps the released wear", ev("washedLog.length") === 1 && ev("wearLog.length") === 0,
+    ev("JSON.stringify(washedLog)"));
+  open(D);
+  check("so the day it was dirty stays dirty", !opts("bottoms").includes("trous-grey"), opts("bottoms"));
+  // "This many are waiting" lowered by hand: clean from now, dirty before.
+  ev("washedLog=[]; laundry.dryHours=24");
+  setWears([{itemId: "trous-grey", wornAt: noon(back(3))}]);
+  ev(`setWaiting(closet.find(i=>i.id==="trous-grey"),0)`);
+  check("lowering the waiting count keeps the wear", ev("washedLog.length") === 1 && ev("wearLog.length") === 0);
+  open(D);
+  check("and the day before stays dirty", !opts("bottoms").includes("trous-grey"), opts("bottoms"));
+  ev("washedLog=[]; outfitLog=[]"); setWears([]);
+
   ev("washedLog=[]"); setWears([{itemId: "coat-00001", wornAt: noon(back(3))}]);
   await ev("saveCloset()");
   check("a never-washed wear is not kept as history", ev("washedLog.length") === 0 && ev("wearLog.length") === 0);

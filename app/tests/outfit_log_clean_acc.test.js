@@ -138,7 +138,35 @@ const CLOSET = [
   await ev("saveCloset()");
   open(D);
   check("an unwashed Wearing-it day still holds it", !opts("bottoms").includes("trous-grey"), opts("bottoms"));
-  ev("outfitLog=[]"); setWears([]);
+  // Worn before D, washed only TODAY: dirty all of D, even once saveCloset prunes it.
+  ev("outfitLog=[]; washedLog=[]");
+  const nowMs = ev("Date.now()");
+  setWears([{itemId: "trous-grey", wornAt: noon(back(3)), washedAt: nowMs - 2 * 3600000, driedAt: nowMs - 3600000}]);
+  await ev("saveCloset()");
+  check("pruned from the laundry", ev("wearLog.length") === 0 && ev("washedLog.length") === 1);
+  open(D);
+  check("washed only today: still dirty on the day", !opts("bottoms").includes("trous-grey"), opts("bottoms"));
+  // After a restart too: the history is saved.
+  const saved = JSON.parse(await ev(`prefGet("oa.washed","[]")`));
+  check("the history is saved", saved.length === 1 && saved[0].itemId === "trous-grey");
+  await ev("saveCloset()");
+  check("saving again does not double it", ev("washedLog.length") === 1);
+  // A hand-added day the laundry also had, washed before D: clean, after the prune.
+  ev(`washedLog=[]; outfitLog=[{day:${JSON.stringify(back(3))},occasion:null,temp:3,peak:3,rain:0,wind:0,
+      picks:{bottoms:"trous-grey"},chose:[],at:1,hand:true}]`);
+  setWears([{itemId: "trous-grey", wornAt: noon(back(3)), washedAt: noon(back(3)) + 3600000,
+    driedAt: noon(back(3)) + 7200000}]);
+  await ev("saveCloset()");
+  open(D);
+  check("a hand day the laundry washed before the day is clean", opts("bottoms").includes("trous-grey"), opts("bottoms"));
+  ev("washedLog=[]"); setWears([{itemId: "coat-00001", wornAt: noon(back(3))}]);
+  await ev("saveCloset()");
+  check("a never-washed wear is not kept as history", ev("washedLog.length") === 0 && ev("wearLog.length") === 0);
+  // Old history goes.
+  ev(`washedLog=[{itemId:"trous-grey",wornAt:Date.now()-41*86400000,freeAt:Date.now()-40*86400000}]; wearLog=[]`);
+  await ev("saveCloset()");
+  check("history older than 40 days is dropped", ev("washedLog.length") === 0);
+  ev("outfitLog=[]; washedLog=[]"); setWears([]);
 
   // A trip: packed qty 1 of two tees, worn the day before → not offered.
   ev(`trips=[{id:"trp-1",title:"Away",start:${JSON.stringify(back(5))},end:${JSON.stringify(back(1))},lat:35.6,lon:139.7,
@@ -178,6 +206,14 @@ const CLOSET = [
     {bottoms:"trous-grey",neck:"scarf-0001",umbrella:null},{bottoms:"trous-grey",neck:"scarf-0001"}))`));
   check("Wearing it logs accessories", entry.picks.neck === "scarf-0001" && !("umbrella" in entry.picks), entry);
   check("served accessories are not choices", entry.chose.length === 0, entry.chose);
+
+  // A restart reads the history back, dropping malformed records.
+  const w2 = new JSDOM(fs.readFileSync(HTML, "utf8"), {runScripts: "dangerously", url: "https://localhost/",
+    pretendToBeVisual: true, beforeParse(win) { win.localStorage.setItem("oa.washed",
+      JSON.stringify([{itemId: "x", wornAt: 1, freeAt: 2}, {itemId: "y"}, null])); }}).window;
+  await w2.eval("appReady");
+  check("a restart reads the history back", w2.eval("JSON.stringify(washedLog)") === '[{"itemId":"x","wornAt":1,"freeAt":2}]',
+    w2.eval("JSON.stringify(washedLog)"));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

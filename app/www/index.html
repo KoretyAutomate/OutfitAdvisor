@@ -1719,6 +1719,12 @@ function reconcileItem(it,inferFromLabel=false){
 function migrateItem(it){ return withLevelFormality(reconcileItem(it,true)); }
 let closet=[];   // {id,label,brand?,category,colors[],warmth,formality[],waterproof,count,photo,addedAt}
 let wearLog=[];  // {itemId, wornAt(epoch-ms), washedAt?(epoch-ms), marked?:true}
+/* What the laundry released, kept WASHED_KEEP_DAYS (oa.washed): {itemId, wornAt,
+   freeAt}. wearLog is a live queue, pruned once a garment is clean and dry, so on
+   its own it cannot say what was in the wash on a day gone by — What I wore's day
+   sheet asks exactly that (dirtyOn; pre-push review, 2026-12-29). */
+let washedLog=[];
+const WASHED_KEEP_DAYS=40;   // a missed day is at most 30 back, its wash window 4 more
 let lastWorn={}; // {itemId: [wornAt…]} — wear HISTORY for the advisor; survives the wash
 let closetFolded=new Set();   // collapsed folder groups, remembered across launches
 const uuid=()=> (crypto.randomUUID ? crypto.randomUUID()
@@ -1993,6 +1999,11 @@ async function saveCloset(){
   // advisor's "worn yesterday" must survive the wash (pre-push reviewer, 2026-10-11).
   noteWorn(now);
   await prefSet("oa.lastWorn",JSON.stringify(lastWorn));
+  // Moved, not copied: a record leaves wearLog in this same step, so it lands here once.
+  for(const w of wearLog) if(!(freeAt(w)>now)&&washesId(w.itemId))
+    washedLog.push({itemId:w.itemId,wornAt:w.wornAt,freeAt:freeAt(w)});
+  washedLog=washedLog.filter(w=>w.wornAt>=now-WASHED_KEEP_DAYS*DAY_MS);
+  await prefSet("oa.washed",JSON.stringify(washedLog));
   wearLog=wearLog.filter(w=>freeAt(w)>now);
   await prefSet("oa.closet",JSON.stringify(closet));
   const wl=JSON.stringify(wearLog);
@@ -5720,16 +5731,18 @@ function tripOn(day){
   return (day&&trips.find(x=>x.packed&&x.packed.length&&x.start<=day&&day<=x.end))||null;
 }
 /* How many of a garment were still in the wash when `day` began (user, 2026-12-29:
-   "Pants has option which I already wore"): the laundry's own record — a wear held
-   until it is washed and dry, or COOLDOWN_DAYS — plus the days added here by hand
-   (`hand`), the only log days that never reached the laundry. Every other log day
-   went through it, and once washed and dry its record is pruned (saveCloset): gone
-   from the laundry means clean, never "unwashed". Never-washed garments are never held. */
+   "Pants has option which I already wore"): the laundry's record — the live queue
+   and what it has released (washedLog), each wear held from the day it was worn
+   until washed and dry, or COOLDOWN_DAYS — plus the days added here by hand
+   (`hand`), the only log days that never reached the laundry; a hand day the
+   laundry also holds counts once. Never-washed garments are never held. */
 function dirtyOn(id,day){
   if(!washesId(id)) return 0;
   const t=new Date(day+"T00:00:00").getTime(), from=isoAdd(day,-COOLDOWN_DAYS);
-  const mine=wearLog.filter(w=>w.itemId===id), seen=new Set(mine.map(w=>dayISO(w.wornAt)));
-  return mine.filter(w=>dayISO(w.wornAt)<day&&freeAt(w)>t).length
+  const mine=[...wearLog.filter(w=>w.itemId===id).map(w=>({wornAt:w.wornAt,freeAt:freeAt(w)})),
+              ...washedLog.filter(w=>w.itemId===id)];
+  const seen=new Set(mine.map(w=>dayISO(w.wornAt)));
+  return mine.filter(w=>dayISO(w.wornAt)<day&&w.freeAt>t).length
     +outfitLog.filter(e=>e.hand&&e.day<day&&e.day>=from&&!seen.has(e.day)
                      &&Object.values(e.picks||{}).includes(id)).length;
 }
@@ -7266,6 +7279,8 @@ async function load(){
   catch(e){ laundry={dryHours:24,splits:["colour"],loads:cleanLoads(null)}; }
   try{ closet=(JSON.parse(await prefGet("oa.closet","[]"))||[]).map(migrateItem); }catch(e){ closet=[]; }
   try{ wearLog=JSON.parse(await prefGet("oa.wearlog","[]"))||[]; }catch(e){ wearLog=[]; }
+  try{ const v=JSON.parse(await prefGet("oa.washed","[]")); washedLog=Array.isArray(v)?v.filter(w=>w&&w.itemId
+         &&Number.isFinite(w.wornAt)&&Number.isFinite(w.freeAt)):[]; }catch(e){ washedLog=[]; }
   try{ nativeSeen=new Set(JSON.parse(await prefGet("oa.nativeSeen","[]"))||[]); }catch(e){ nativeSeen=new Set(); }
   try{ nativeWoreSeen=await prefGet("oa.nativeWoreSeen","")||""; }catch(e){ nativeWoreSeen=""; }
   try{ outfitLog=pruneOutfitLog(JSON.parse(await prefGet(OUTFIT_KEY,"[]"))||[]); }catch(e){ outfitLog=[]; }

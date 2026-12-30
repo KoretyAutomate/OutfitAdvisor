@@ -235,8 +235,14 @@ function capture(w, state) {
     await ev(`histDraft.base="tee-000002"; saveHistEdit()`); await drain();
     const ed = log().find(e => e.day === past);
     check("the day's top changed, and is now their choice", ed.picks.base === "tee-000002" && ed.chose.includes("base"), ed);
-    check("nothing else moved: laundry, swaps, today's record",
-      ev("JSON.stringify(wearLog)") === wl && ev("JSON.stringify(swaps)") === sw && (await ev(`prefGet("oa.woreToday","")`)) === rec);
+    check("nothing else moved: swaps, today's record",
+      ev("JSON.stringify(swaps)") === sw && (await ev(`prefGet("oa.woreToday","")`)) === rec);
+    // A past day's laundry follows the edit (2026-12-30); other days' records stay.
+    const onPast = JSON.parse(ev(`JSON.stringify(wearLog.filter(x=>dayISO(x.wornAt)===${JSON.stringify(past)}))`));
+    check("the laundry follows the edit: the grey tee that day, not the navy",
+      onPast.some(x => x.itemId === "tee-000002") && !onPast.some(x => x.itemId === "tee-000001"), onPast);
+    check("other days' laundry untouched", JSON.stringify(JSON.parse(wl).filter(x => ev(`dayISO(${x.wornAt})`) !== past))
+      === JSON.stringify(JSON.parse(ev("JSON.stringify(wearLog)")).filter(x => ev(`dayISO(${x.wornAt})`) !== past)));
     await ev(`deleteHistDay(todayISO())`); await drain();
     check("today's delete is the undo: record and entry", !log().some(e => e.day === today) &&
       (await ev(`prefGet("oa.woreToday","")`)) === "");

@@ -9,7 +9,7 @@
  *   - saving looks up THAT day's weather where they were (a trip that covers it, else
  *     home, else the advice's place) and logs the raw felt 08-19 coldest / warmest
  *     hour, rain and wind; every line is their own pick;
- *   - the entry reaches the push snapshot; nothing goes to the laundry;
+ *   - the entry reaches the push snapshot; what was worn goes to the laundry;
  *   - refused: a day already logged, today, a day past the window, nothing picked,
  *     one garment twice; a day a full log would prune at once; a weather failure
  *     saves nothing and says why;
@@ -141,7 +141,11 @@ function meteo(day) {
   check("the outfit is kept", e && e.picks.base === "tee-000001" && e.picks.bottoms === "chino-0001", e);
   check("every line is their own pick", e && JSON.stringify(e.chose) === '["base","bottoms"]', e && e.chose);
   check("the log stays in day order", JSON.stringify(log().map(x => x.day)) === JSON.stringify([d2, back(1)]));
-  check("nothing goes to the laundry", ev("wearLog.length") === 0);
+  // Into the laundry as if worn that day (user, 2026-12-30): two days back is still held.
+  const wl2 = JSON.parse(ev("JSON.stringify(wearLog)"));
+  check("what was worn goes to the laundry, at that day's noon",
+    wl2.length === 2 && wl2.every(x => ev(`dayISO(${x.wornAt})`) === d2 && !x.marked)
+    && wl2.some(x => x.itemId === "tee-000001") && wl2.some(x => x.itemId === "chino-0001"), wl2);
   const push = JSON.parse(await ev(`prefGet("oa.pushPayload","null")`) || "null");
   check("the push snapshot carries the added day",
     !!push && JSON.stringify(push).includes(d2), push && Object.keys(push));

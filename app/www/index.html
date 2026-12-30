@@ -1008,8 +1008,8 @@
   <div class="sheet">
     <div class="shHead"><b id="histEditTitle">What did you wear?</b>
       <button class="ghost" id="histEditCancel" style="margin-left:auto;padding:5px 12px;font-size:.75rem">Cancel</button></div>
-    <p class="note" id="histEditNote" style="margin:0 0 10px">Change the lines that are wrong. This only changes what the advisor
-      learns from — nothing goes to the laundry.</p>
+    <p class="note" id="histEditNote" style="margin:0 0 10px">Change the lines that are wrong. The advisor learns from
+      it, and the laundry follows.</p>
     <div id="histAddHead" hidden>
       <div class="calRow" style="padding-left:0;align-items:center">
         <span style="flex:0 0 34%;font-size:.76rem">Day</span>
@@ -2054,7 +2054,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.74";
+const WEB_BUILD="1.75";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -5720,17 +5720,23 @@ async function deleteHistDay(day){
   }
   const e=outfitLog.find(x=>x.day===day);
   if(!e) return;
-  histDeleted={...e};
+  // A past day deleted was not worn as logged: its wears leave the laundry too
+  // (pre-push review, 2026-12-30), and the undo puts back exactly what left.
+  const past=day<todayISO();
+  histDeleted={...e,took:past?unwearDay(day,Object.values(e.picks||{})):null};
   dropEntry(day);
   await saveOutfitLog();
+  if(past){ await saveCloset(); await saveLastWash(); }
   await savePushPayload();
   renderHistory();
 }
 async function undoHistDelete(){
   if(!histDeleted) return;
-  putEntry(histDeleted);
+  const {took,...e}=histDeleted;
+  putEntry(e);
   histDeleted=null;
   await saveOutfitLog();
+  if(took){ rewearDay(took); await saveCloset(); await saveLastWash(); }
   await savePushPayload();
   renderHistory();
 }
@@ -5745,8 +5751,7 @@ function editHistDay(day){
   histAdding=false; histSession++; histAddBusy=0; histLock(false);
   histEditing=e; histDraft={...e.picks};
   $("histEditTitle").textContent=`What did you wear — ${histDate(day)}?`;
-  $("histEditNote").textContent="Change the lines that are wrong. This only changes what the advisor "+
-    "learns from — nothing goes to the laundry.";
+  $("histEditNote").textContent="Change the lines that are wrong. The advisor learns from it, and the laundry follows.";
   $("histAddHead").hidden=true;
   histSlots(e);
 }
@@ -5761,7 +5766,7 @@ function tripOn(day){
      from A to B wore B. A day's laundry record, if there is one, says when that
      wear came clean — honoured however long it dried.
    - With no record, the wear never reached the laundry: a day added by hand
-     (`hand`), or a garment an edit swapped in. It counts for COOLDOWN_DAYS, as the
+     (`hand`) or a garment an edit swapped in, before wearDay put them there. It counts for COOLDOWN_DAYS, as the
      laundry would have — but only where washedLog could have kept a record
      (washedFrom), or for a hand day; elsewhere no record may mean washed and
      forgotten, and a garment is not hidden on no evidence.
@@ -5846,7 +5851,7 @@ function openHistAdd(){
   histEditing={day,picks:{},chose:[]}; histDraft={};
   $("histEditTitle").textContent="Add a day you didn't log";
   $("histEditNote").textContent="Pick the day and what you wore. That day's weather is looked up for you. "+
-    "This only changes what the advisor learns from — nothing goes to the laundry.";
+    "What you wore goes in the laundry, as if you had logged it that day.";
   const inp=$("histAddDay"); inp.min=min; inp.max=max; inp.value=day;
   const kind=()=>{ $("histAddKind").value=inp.value?scheduledKind(new Date(inp.value+"T12:00:00")):""; };
   kind();
@@ -5908,14 +5913,19 @@ async function saveHistAdd(){
     const ctx=await pastContext(day,$("histAddKind").value);
     if(mine!==histSession) return;     // dismissed, or another day opened, while it looked
     // Nothing was served that day: every line is their own choice.
-    // `hand`: this day never reached the laundry (dirtyOn).
+    // `hand`: added here, not logged on the day (dirtyOn).
     const e={day,...ctx,picks,chose:LOG_SLOTS.filter(s=>picks[s]),at:Date.now(),hand:true};
     if(!kept(e)){ $("histEditErr").textContent=full; return; }
     putEntry(e);
+    wearDay(day,Object.values(picks));
+    // A deleted day added again: its undo would put the old day over this one
+    // (pre-push review, 2026-12-30).
+    if(histDeleted&&histDeleted.day===day) histDeleted=null;
     // Closed BEFORE the writes: a sheet opened while they run is not this one's to close.
     histEditing=null; histDraft=null; histAdding=false;
     $("histEditWrap").classList.remove("show");
     await saveOutfitLog();
+    await saveCloset();
     await savePushPayload();
     renderHistory();
     toast(`${histDate(day)} added — the advisor learns from it now`);
@@ -5923,6 +5933,52 @@ async function saveHistAdd(){
     if(mine!==histSession) return;
     $("histEditErr").textContent=(err&&err.message)||"Couldn't get that day's weather. Try again in a moment.";
   }finally{ if(histAddBusy===mine){ histAddBusy=0; histLock(false); } }
+}
+/* A day logged from this sheet goes through the laundry like a day logged on the
+   day (user, 2026-12-30: "Why does it show what I already wore yesterday" — a day
+   added here was never in the laundry, and the advice offered it again). Each
+   washable garment with no record of that day gets one, worn at its noon; one never
+   washed goes into the history only, as logWear's would once pruned. */
+function wearDay(day,ids,now=Date.now()){
+  const at=Math.min(new Date(day+"T12:00:00").getTime(),now);
+  for(const id of new Set(ids)){
+    if(!closet.some(i=>i.id===id)) continue;
+    if(!washesId(id)){
+      const ts=Array.isArray(lastWorn[id])?lastWorn[id]:[];
+      if(!ts.some(t=>dayISO(t)===day)){ ts.push(at); lastWorn[id]=ts; }
+      continue;
+    }
+    if([...wearLog,...washedLog].some(w=>w.itemId===id&&!w.marked&&dayISO(w.wornAt)===day)) continue;
+    wearLog.push({itemId:id,wornAt:unitAt(id,at)});
+  }
+}
+/* An edit or a delete takes a garment OFF a day: it was not worn then — out of the
+   laundry, what it released, the history, and the last wash's undo record, which
+   would otherwise put it back (pre-push review, 2026-12-30). Units put in by hand
+   (`marked`) stay. Returns what it took, for rewearDay. */
+function unwearDay(day,ids){
+  const gone=new Set(ids), hit=w=>gone.has(w.itemId)&&!w.marked&&dayISO(w.wornAt)===day;
+  const took={wear:wearLog.filter(hit),washed:washedLog.filter(hit),worn:{},
+    wash:lastWash?lastWash.wears.filter(hit):[],washAt:lastWash?lastWash.at:null};
+  wearLog=wearLog.filter(w=>!hit(w)); washedLog=washedLog.filter(w=>!hit(w));
+  if(took.wash.length) lastWash.wears=lastWash.wears.filter(w=>!hit(w));
+  for(const id of gone) if(Array.isArray(lastWorn[id])){
+    took.worn[id]=lastWorn[id].filter(t=>dayISO(t)===day);
+    lastWorn[id]=lastWorn[id].filter(t=>dayISO(t)!==day);
+    if(!lastWorn[id].length) delete lastWorn[id];
+  }
+  return took;
+}
+/* Undo of a delete: what unwearDay took goes back — into the last wash's record only
+   while that is still the same wash. */
+function rewearDay(took){
+  if(!took) return;
+  wearLog.push(...took.wear); washedLog.push(...took.washed);
+  for(const [id,ts] of Object.entries(took.worn)){
+    const cur=Array.isArray(lastWorn[id])?lastWorn[id]:[];
+    lastWorn[id]=[...cur,...ts.filter(t=>!cur.includes(t))];
+  }
+  if(took.wash.length&&lastWash&&lastWash.at===took.washAt) lastWash.wears.push(...took.wash);
 }
 /* The sheet's picks, or null with the reason shown. */
 function histPicks(){
@@ -5949,8 +6005,12 @@ async function saveHistEdit(){
   const changed=LOG_SLOTS.filter(s=>(e.picks[s]||null)!==(picks[s]||null));
   const chose=LOG_SLOTS.filter(s=>picks[s]&&((e.chose||[]).includes(s)||changed.includes(s)));
   putEntry({...e,picks,chose,at:Date.now()});
+  // A past day only: today's laundry is the "what did you wear?" sheet's to keep.
+  const was=Object.values(e.picks||{}), is=Object.values(picks), past=e.day<todayISO();
+  if(past){ unwearDay(e.day,was.filter(id=>!is.includes(id))); wearDay(e.day,is.filter(id=>!was.includes(id))); }
   histEditing=null; histDraft=null;
   await saveOutfitLog();
+  if(past){ await saveCloset(); await saveLastWash(); }
   await savePushPayload();
   $("histEditWrap").classList.remove("show");
   renderHistory();
@@ -7340,6 +7400,15 @@ async function load(){
   try{ outfitLog=pruneOutfitLog(JSON.parse(await prefGet(OUTFIT_KEY,"[]"))||[]); }catch(e){ outfitLog=[]; }
   try{ outfitSeen=new Set(JSON.parse(await prefGet("oa.nativeOutfitsSeen","[]"))||[]); }catch(e){ outfitSeen=new Set(); }
   try{ lastWorn=JSON.parse(await prefGet("oa.lastWorn","{}"))||{}; }catch(e){ lastWorn={}; }
+  // Days added by hand before wearDay never reached the laundry: once, the ones
+  // still inside its window go in (2026-12-30).
+  if((await prefGet("oa.handLaundry",""))!=="1"){
+    const today=todayISO(), from=isoAdd(today,-COOLDOWN_DAYS);
+    for(const e of outfitLog) if(e&&e.hand&&e.day>=from&&e.day<today) wearDay(e.day,Object.values(e.picks||{}));
+    await prefSet("oa.wearlog",JSON.stringify(wearLog));
+    await prefSet("oa.lastWorn",JSON.stringify(lastWorn));
+    await prefSet("oa.handLaundry","1");
+  }
   try{ styleVotes=(JSON.parse(await prefGet("oa.styleVotes","[]"))||[])
          .filter(x=>x&&typeof x.day==="string"&&Array.isArray(x.ids)&&(x.v===1||x.v===-1)); }
   catch(e){ styleVotes=[]; }

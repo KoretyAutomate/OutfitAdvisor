@@ -5918,6 +5918,9 @@ async function saveHistAdd(){
     if(!kept(e)){ $("histEditErr").textContent=full; return; }
     putEntry(e);
     wearDay(day,Object.values(picks));
+    // A deleted day added again: its undo would put the old day over this one
+    // (pre-push review, 2026-12-30).
+    if(histDeleted&&histDeleted.day===day) histDeleted=null;
     // Closed BEFORE the writes: a sheet opened while they run is not this one's to close.
     histEditing=null; histDraft=null; histAdding=false;
     $("histEditWrap").classList.remove("show");

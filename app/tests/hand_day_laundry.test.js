@@ -67,8 +67,9 @@ const boot = async (store = {}) => {
   const wl = () => JSON.parse(ev("JSON.stringify(wearLog)"));
   const on = (list, id, d) => list.filter(x => x.itemId === id && ev(`dayISO(${x.wornAt})`) === d);
   const payload = () => JSON.parse(ev("JSON.stringify(closetPayload())")).map(i => i.id);
-  const add = async (d, picks) => {
-    ev("openHistory()"); w.document.getElementById("histAdd").click();
+  const add = async (d, picks, reopen = true) => {
+    if (reopen) ev("openHistory()");
+    w.document.getElementById("histAdd").click();
     const day = w.document.getElementById("histAddDay");
     day.value = d; day.dispatchEvent(new w.Event("change"));
     ev(`histDraft=${JSON.stringify(picks)}`);
@@ -175,6 +176,12 @@ const boot = async (store = {}) => {
     const lwUndo = JSON.parse(await ev(`prefGet("oa.lastWash","null")`));
     check("and the same wash's record back, on disk", lwUndo && lwUndo.at === lwAt && lwUndo.wears.length === 1, lwUndo);
     check("saved so", on(JSON.parse(await ev(`prefGet("oa.wearlog","[]")`)), "tee-000001", d).length === 1);
+    // Deleted, then added again: the old undo is gone.
+    await ev(`deleteHistDay(${JSON.stringify(d)})`); for (let i = 0; i < 4; i++) await drain();
+    check("a delete offers its undo", !!w.document.getElementById("histUndoBtn"));
+    await add(d, {base: "tee-000002"}, false);   // from the same open sheet
+    check("adding that day again withdraws the undo", ev("histDeleted") === null && !w.document.getElementById("histUndoBtn"));
+    check("the laundry holds only the new day", on(wl(), "tee-000002", d).length === 1 && on(wl(), "tee-000001", d).length === 0, wl());
     ev("outfitLog=[]; wearLog=[]; lastWorn={}; lastWash=null");
   }
 

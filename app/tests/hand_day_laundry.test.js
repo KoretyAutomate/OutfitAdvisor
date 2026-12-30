@@ -11,7 +11,10 @@
  *   - a day past the wash window lands in what the laundry released, not the queue;
  *   - an edit of a past day moves the laundry with it: the garment taken off loses
  *     that day's record (queue, released, history), the one put on gains one; units
- *     put in by hand stay; today's edit leaves the laundry to the wear sheet;
+ *     put in by hand stay; today's edit leaves the laundry to the wear sheet; an
+ *     undo of an earlier wash cannot bring the garment taken off back;
+ *   - deleting a past day takes its wears out of the laundry and the history; its
+ *     undo puts back exactly those (pre-push review, 2026-12-30);
  *   - on launch, once: hand days inside the wash window from before this fix go in;
  *     older ones and a second launch add nothing.
  *
@@ -128,6 +131,52 @@ const boot = async (store = {}) => {
   const disk = JSON.parse(await ev(`prefGet("oa.wearlog","[]")`));
   check("the edit's laundry is saved to disk", on(disk, "tee-000002", d).length === 1
     && on(disk, "tee-000001", d).filter(x => !x.marked).length === 0, disk);
+
+  console.log("--- 4b. edit after a wash, then undo the wash ------------------------");
+  {
+    const d = back(1), at = Date.now() - 60000;
+    ev(`outfitLog=[{day:${JSON.stringify(d)},occasion:null,temp:5,peak:5,rain:0,wind:0,
+        picks:{base:"tee-000001"},chose:[],at:1}];
+      wearLog=[{itemId:"tee-000001",wornAt:${noon(d)},washedAt:${at}}]; washedLog=[]; lastWorn={};
+      lastWash={at:${at},loads:[ev_load()],wears:[{itemId:"tee-000001",wornAt:${noon(d)}}],dry:false}`
+      .replace("ev_load()", JSON.stringify(ev("laundry.loads[0].id"))));
+    check("the wash can be undone before the edit", ev("unwashChanges()") === 1);
+    ev(`editHistDay(${JSON.stringify(d)})`); ev(`histDraft.base="tee-000002"`);
+    await ev("saveHistEdit()"); for (let i = 0; i < 4; i++) await drain();
+    check("after the edit, undoing the wash cannot bring the tee back", ev("unwashChanges()") === 0,
+      ev("JSON.stringify(lastWash)"));
+    const lw = JSON.parse(await ev(`prefGet("oa.lastWash","null")`));
+    check("and that is saved", lw && !lw.wears.some(x => x.itemId === "tee-000001"), lw);
+    ev("lastWash=null");
+  }
+
+  console.log("--- 4c. deleting a day added by mistake, and its undo ----------------");
+  {
+    const d = back(1);
+    ev(`outfitLog=[]; wearLog=[]; washedLog=[]; lastWorn={}`);
+    await add(d, {base: "tee-000001", outer: "coat-00001"});
+    check("added: the tee is held", !payload().includes("tee-000001"));
+    const lwAt = Date.now() - 60000;
+    ev(`lastWash={at:${lwAt},loads:[${JSON.stringify(ev("laundry.loads[0].id"))}],
+        wears:[{itemId:"tee-000001",wornAt:${noon(d)}}],dry:false}`);
+    await ev("saveLastWash()");
+    await ev(`deleteHistDay(${JSON.stringify(d)})`); for (let i = 0; i < 4; i++) await drain();
+    check("deleted: the tee is offered again", payload().includes("tee-000001") && on(wl(), "tee-000001", d).length === 0, wl());
+    check("and not worn yesterday any more", !("tee-000001" in JSON.parse(ev("JSON.stringify(recentWorn())")))
+      && !("coat-00001" in JSON.parse(ev("JSON.stringify(recentWorn())"))));
+    check("saved so", on(JSON.parse(await ev(`prefGet("oa.wearlog","[]")`)), "tee-000001", d).length === 0);
+    const lwDel = JSON.parse(await ev(`prefGet("oa.lastWash","null")`));
+    check("the last wash's record forgets it, on disk", lwDel && lwDel.wears.length === 0, lwDel);
+    await ev("undoHistDelete()"); for (let i = 0; i < 4; i++) await drain();
+    const e = JSON.parse(ev("JSON.stringify(outfitLog)")).find(x => x.day === d);
+    check("the undo puts the day back, as it was", e && e.hand && !("took" in e), e);
+    check("and the tee back in the laundry", !payload().includes("tee-000001") && on(wl(), "tee-000001", d).length === 1);
+    check("and the coat back in the history", JSON.parse(ev("JSON.stringify(recentWorn())"))["coat-00001"] === 1);
+    const lwUndo = JSON.parse(await ev(`prefGet("oa.lastWash","null")`));
+    check("and the same wash's record back, on disk", lwUndo && lwUndo.at === lwAt && lwUndo.wears.length === 1, lwUndo);
+    check("saved so", on(JSON.parse(await ev(`prefGet("oa.wearlog","[]")`)), "tee-000001", d).length === 1);
+    ev("outfitLog=[]; wearLog=[]; lastWorn={}; lastWash=null");
+  }
 
   console.log("--- 5. editing today ------------------------------------------------");
   const t = back(0);

@@ -1008,8 +1008,8 @@
   <div class="sheet">
     <div class="shHead"><b id="histEditTitle">What did you wear?</b>
       <button class="ghost" id="histEditCancel" style="margin-left:auto;padding:5px 12px;font-size:.75rem">Cancel</button></div>
-    <p class="note" id="histEditNote" style="margin:0 0 10px">Change the lines that are wrong. This only changes what the advisor
-      learns from — nothing goes to the laundry.</p>
+    <p class="note" id="histEditNote" style="margin:0 0 10px">Change the lines that are wrong. The advisor learns from
+      it, and the laundry follows.</p>
     <div id="histAddHead" hidden>
       <div class="calRow" style="padding-left:0;align-items:center">
         <span style="flex:0 0 34%;font-size:.76rem">Day</span>
@@ -5720,17 +5720,23 @@ async function deleteHistDay(day){
   }
   const e=outfitLog.find(x=>x.day===day);
   if(!e) return;
-  histDeleted={...e};
+  // A past day deleted was not worn as logged: its wears leave the laundry too
+  // (pre-push review, 2026-12-30), and the undo puts back exactly what left.
+  const past=day<todayISO();
+  histDeleted={...e,took:past?unwearDay(day,Object.values(e.picks||{})):null};
   dropEntry(day);
   await saveOutfitLog();
+  if(past){ await saveCloset(); await saveLastWash(); }
   await savePushPayload();
   renderHistory();
 }
 async function undoHistDelete(){
   if(!histDeleted) return;
-  putEntry(histDeleted);
+  const {took,...e}=histDeleted;
+  putEntry(e);
   histDeleted=null;
   await saveOutfitLog();
+  if(took){ rewearDay(took); await saveCloset(); await saveLastWash(); }
   await savePushPayload();
   renderHistory();
 }
@@ -5745,8 +5751,7 @@ function editHistDay(day){
   histAdding=false; histSession++; histAddBusy=0; histLock(false);
   histEditing=e; histDraft={...e.picks};
   $("histEditTitle").textContent=`What did you wear — ${histDate(day)}?`;
-  $("histEditNote").textContent="Change the lines that are wrong. This only changes what the advisor "+
-    "learns from — nothing goes to the laundry.";
+  $("histEditNote").textContent="Change the lines that are wrong. The advisor learns from it, and the laundry follows.";
   $("histAddHead").hidden=true;
   histSlots(e);
 }
@@ -5846,7 +5851,7 @@ function openHistAdd(){
   histEditing={day,picks:{},chose:[]}; histDraft={};
   $("histEditTitle").textContent="Add a day you didn't log";
   $("histEditNote").textContent="Pick the day and what you wore. That day's weather is looked up for you. "+
-    "This only changes what the advisor learns from — nothing goes to the laundry.";
+    "What you wore goes in the laundry, as if you had logged it that day.";
   const inp=$("histAddDay"); inp.min=min; inp.max=max; inp.value=day;
   const kind=()=>{ $("histAddKind").value=inp.value?scheduledKind(new Date(inp.value+"T12:00:00")):""; };
   kind();
@@ -5944,15 +5949,33 @@ function wearDay(day,ids,now=Date.now()){
     wearLog.push({itemId:id,wornAt:unitAt(id,at)});
   }
 }
-/* An edit takes a garment OFF a day: it was not worn then — out of the laundry, what
-   it released, and the history. Units put in by hand (`marked`) stay. */
+/* An edit or a delete takes a garment OFF a day: it was not worn then — out of the
+   laundry, what it released, the history, and the last wash's undo record, which
+   would otherwise put it back (pre-push review, 2026-12-30). Units put in by hand
+   (`marked`) stay. Returns what it took, for rewearDay. */
 function unwearDay(day,ids){
   const gone=new Set(ids), hit=w=>gone.has(w.itemId)&&!w.marked&&dayISO(w.wornAt)===day;
+  const took={wear:wearLog.filter(hit),washed:washedLog.filter(hit),worn:{},
+    wash:lastWash?lastWash.wears.filter(hit):[],washAt:lastWash?lastWash.at:null};
   wearLog=wearLog.filter(w=>!hit(w)); washedLog=washedLog.filter(w=>!hit(w));
+  if(took.wash.length) lastWash.wears=lastWash.wears.filter(w=>!hit(w));
   for(const id of gone) if(Array.isArray(lastWorn[id])){
+    took.worn[id]=lastWorn[id].filter(t=>dayISO(t)===day);
     lastWorn[id]=lastWorn[id].filter(t=>dayISO(t)!==day);
     if(!lastWorn[id].length) delete lastWorn[id];
   }
+  return took;
+}
+/* Undo of a delete: what unwearDay took goes back — into the last wash's record only
+   while that is still the same wash. */
+function rewearDay(took){
+  if(!took) return;
+  wearLog.push(...took.wear); washedLog.push(...took.washed);
+  for(const [id,ts] of Object.entries(took.worn)){
+    const cur=Array.isArray(lastWorn[id])?lastWorn[id]:[];
+    lastWorn[id]=[...cur,...ts.filter(t=>!cur.includes(t))];
+  }
+  if(took.wash.length&&lastWash&&lastWash.at===took.washAt) lastWash.wears.push(...took.wash);
 }
 /* The sheet's picks, or null with the reason shown. */
 function histPicks(){
@@ -5984,7 +6007,7 @@ async function saveHistEdit(){
   if(past){ unwearDay(e.day,was.filter(id=>!is.includes(id))); wearDay(e.day,is.filter(id=>!was.includes(id))); }
   histEditing=null; histDraft=null;
   await saveOutfitLog();
-  if(past) await saveCloset();
+  if(past){ await saveCloset(); await saveLastWash(); }
   await savePushPayload();
   $("histEditWrap").classList.remove("show");
   renderHistory();

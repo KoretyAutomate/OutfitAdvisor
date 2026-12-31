@@ -224,6 +224,65 @@ const noonOf = d => new Date(d + "T12:00:00").getTime();
       .filter(r => r.itemId === "chino-0001" && !r.marked).length === 1);
   }
 
+  console.log("--- 7. after the unpack: counted once; advice that named it asked again ---");
+  {
+    const C2 = CLOSET.map(i => i.id === "shirt-0001" ? {...i, count: 2} : i);
+    const one = [{id: "shirt-0001", qty: 1}];
+    // Trip ended two days ago; three days ago logged by hand AFTER the unpack.
+    const e = await boot({"oa.closet": C2, "oa.wearlog": [], "oa.trips": [trip("te", iso(3), iso(2), one)]});
+    e.eval(`trips[0].unpacked||unpackTrips(); outfitLog=[{day:${JSON.stringify(iso(3))},occasion:null,temp:5,peak:5,rain:0,wind:0,
+      picks:{base:"shirt-0001"},chose:["base"],at:1,hand:true}]; wearDay(${JSON.stringify(iso(3))},["shirt-0001"])`);
+    check("the packed unit and the logged trip day count once, after the trip",
+      e.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(1))})`) === 1, e.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(1))})`));
+    check("so the other shirt is offered for yesterday", e.eval(`cleanOn(closet.find(i=>i.id==="shirt-0001"),${JSON.stringify(iso(1))},null)`) === true);
+    check("on the trip day itself the wear still counts", e.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(2))})`) === 1);
+
+    // Advice on screen names the one-off sweater; the trip ends while the app is away.
+    const asked = [];
+    const f = await boot({"oa.closet": CLOSET, "oa.wearlog": [], "oa.trips": [trip("tf", iso(2), iso(0), [{id: "sweat-0001", qty: 1}])]});
+    f.fetch = async url => { asked.push(String(url)); return {ok: false, status: 503, json: async () => ({})}; };
+    f.eval("state.lat=40.7; state.lon=-74.0; state.city=\"\"");
+    f.eval(`lastRes={picks:{mid:"sweat-0001"},outfit:{},text:"",source:"llm",at:Date.now()}; lastOutfit={}; adviceWanted=true`);
+    await f.eval(`prefSet(TODAY_KEY,JSON.stringify({day:todayISO(),weather:{},picks:{mid:"sweat-0001"}}))`);
+    f.eval(`trips[0].end=${JSON.stringify(iso(1))}`);
+    Object.defineProperty(f.document, "hidden", {configurable: true, get: () => false});
+    f.document.dispatchEvent(new f.Event("visibilitychange"));
+    for (let i = 0; i < 30; i++) await drain();
+    await new Promise(r => setTimeout(r, 50));
+    check("the advice naming it is taken down", f.eval("lastRes") === null || !JSON.stringify(f.eval("JSON.stringify(lastRes)")).includes("sweat-0001"));
+    check("and its saved copy", (await f.eval(`prefGet(TODAY_KEY,"")`)) === "");
+    check("and the advisor is asked again", asked.some(u => u.includes("open-meteo") || u.includes("/advice")), asked);
+    // Advice that names nothing now held stays.
+    const g2 = await boot({"oa.closet": CLOSET, "oa.wearlog": [], "oa.trips": []});
+    g2.eval(`lastRes={picks:{bottoms:"chino-0001"}}`);
+    check("advice naming nothing held stays", g2.eval("dropHeldAdvice()") === false && g2.eval("lastRes") !== null);
+    g2.eval(`wearLog=[{itemId:"chino-0001",wornAt:Date.now()-1000}]; lastRes={picks:{bottoms:"chino-0001"}}`);
+    g2.eval(`woreLogged={bottoms:"chino-0001"}; woreDay=todayISO()`);
+    check("worn already: kept, it is what was worn", g2.eval("dropHeldAdvice()") === false);
+  }
+
+  console.log("--- 8. at launch: saved advice naming what was unpacked is asked again ---");
+  {
+    const WX = {lo: 2, hi: 8, desc: "Rain", rain: 90, wind: 5, code: 63, emoji: "x", swing: 6, feelsLo: 0,
+      feelsHi: 6, morning: 3, midday: 6, evening: 5, isRain: true, isSnow: false, date: iso(0)};
+    const asked = [];
+    const h = new JSDOM(fs.readFileSync(HTML, "utf8"), {runScripts: "dangerously", url: "https://localhost/",
+      pretendToBeVisual: true, beforeParse(win) {
+        win.fetch = async url => { asked.push(String(url)); return {ok: false, status: 503, json: async () => ({})}; };
+        const st = {"oa.closet": CLOSET, "oa.wearlog": [], "oa.city": "Princeton",
+          "oa.trips": [trip("th", iso(3), iso(1), [{id: "sweat-0001", qty: 1}])],
+          "oa.today": {day: iso(0), outfit: {mid: "black v-neck sweater"}, outfit_text: "x", picks: {mid: "sweat-0001"},
+            closetUsed: true, weather: WX, occasion: "", style: "casual"}};
+        for (const [k, v] of Object.entries(st)) win.localStorage.setItem(k, typeof v === "string" ? v : JSON.stringify(v));
+      }}).window;
+    await h.eval("appReady");
+    for (let i = 0; i < 30; i++) await drain();
+    await new Promise(r => setTimeout(r, 50));
+    check("launch: the saved advice naming the sweater is gone", (h.localStorage.getItem("oa.today") || "") === "",
+      h.localStorage.getItem("oa.today"));
+    check("launch: the advisor is asked again", asked.some(u => /geocod|open-meteo|\/advice/.test(u)), asked);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

@@ -4345,11 +4345,24 @@ function unpackTrips(now=Date.now()){
 /* Run at launch and on coming back to the foreground: a trip ends at midnight. */
 async function unpackAndSave(){
   const n=unpackTrips();
-  if(n<0) return;
+  if(n<0) return false;
   // The laundry first: the trip's mark is what stops a second run, so it is saved
   // only once what it stands for is on disk (pre-push review, 2026-12-31).
   await saveCloset(); await saveTrips();
   if(n>0) toast(`Back from your trip — ${n} packed item${n===1?"":"s"} put in the laundry`);
+  return n>0&&dropHeldAdvice();
+}
+/* Today's advice, not yet worn, that names a garment now in the laundry is taken
+   down, and its saved copy with it, so it is asked for again (pre-push review,
+   2026-12-31). True if it was. */
+function dropHeldAdvice(){
+  if(!lastRes||wearRecord()) return false;
+  const held=Object.values(lastRes.picks||{}).some(id=>{
+    const it=closet.find(i=>i.id===id); return !!it&&!neverWashed(it)&&avail(it)<1; });
+  if(!held) return false;
+  lastRes=null; lastOutfit=null; lastText=""; $("outfitCard").style.display="none";
+  adviceWanted=true; prefSet(TODAY_KEY,"");
+  return true;
 }
 async function saveTrips(){
   // prune long-past trips — otherwise the phone keeps a record of every place the
@@ -5827,7 +5840,9 @@ function dirtyOn(id,day,since=""){
     if(!(e.day<day&&e.day>=since)||!Object.values(e.picks||{}).includes(id)) continue;
     const that=recs.filter(r=>!r.marked&&dayISO(r.wornAt)===e.day);
     if(that.length){ if(that.some(r=>r.freeAt>t)) n++; }
-    else if(e.day>=from&&(e.hand||e.day>=known)) n++;
+    // A day of a trip already unpacked, judged after it: the packed unit (counted
+    // above, as laundry) stands for that wear — once (pre-push review, 2026-12-31).
+    else if(e.day>=from&&(e.hand||e.day>=known)&&!afterUnpack(e.day,id,day)) n++;
   }
   return n;
 }
@@ -5996,6 +6011,8 @@ function wearDay(day,ids,now=Date.now()){
     wearLog.push({itemId:id,wornAt:unitAt(id,at)});
   }
 }
+/* `day` is past the end of the unpacked trip that wore `id` on `wornDay`. */
+function afterUnpack(wornDay,id,day){ const t=unpackedTrip(wornDay,id); return !!t&&day>t.end; }
 /* The trip already unpacked (unpackTrips) that covers `day` and packed `id`. */
 function unpackedTrip(day,id){
   return trips.find(t=>t.unpacked&&t.start<=day&&day<=t.end&&(t.packed||[]).some(p=>p.id===id))||null;
@@ -8775,8 +8792,9 @@ const appReady=(async()=>{
   await mergeNativeWears();
   // Today's outfit log entry from today's record: heals a crash between the two writes.
   await reconcileToday();
-  // Home from a trip: its suitcase into the laundry before the closet is drawn.
-  await unpackAndSave();
+  // Home from a trip: its suitcase into the laundry before the closet is drawn; advice
+  // that named what went in is asked for again once the page is up.
+  const askAgain=await unpackAndSave();
   syncWearBtn();
   // loadToday drew the advice before the record was readable. If today already has
   // one, the pictures should be of what was worn — that is what the card is for.
@@ -8790,6 +8808,7 @@ const appReady=(async()=>{
   // Fire-and-forget, and a no-op unless a home is set and its anchors are missing:
   // ten years of archive is not something to make the first paint wait for.
   refreshClimate();
+  if(askAgain) refreshForDay(false);
   checkUpdate(); renderVersion();   // fire-and-forget: never blocks the UI, silent when the DGX is down
 })();
 </script>

@@ -110,6 +110,29 @@ const noonOf = d => new Date(d + "T12:00:00").getTime();
   const live4 = JSON.parse(w4.eval("JSON.stringify(wearLog)")).filter(x => x.itemId === "shirt-0001" && x.marked);
   check("a shirt washed and dried on the trip goes in with the rest", live4.length === 1, w4.eval("JSON.stringify(wearLog)"));
 
+  console.log("--- 5. never past what is owned; a crash between the saves -----------");
+  // One shirt, worn today (after the trip) before the app opened: already all held.
+  const w5 = await boot({"oa.closet": CLOSET, "oa.trips": [trip("t5", iso(3), iso(1))],
+    "oa.wearlog": [{itemId: "shirt-0001", wornAt: Date.now() - 60000}]});
+  check("a garment already fully held gets no more", JSON.parse(w5.eval("JSON.stringify(wearLog)"))
+    .filter(x => x.itemId === "shirt-0001").length === 1, w5.eval("JSON.stringify(wearLog)"));
+  // Stopped after the laundry was saved but before the trip was: the next launch
+  // runs again and adds nothing twice.
+  const w6 = await boot({"oa.closet": CLOSET, "oa.trips": [trip("t6", iso(3), iso(1))],
+    "oa.wearlog": w.localStorage.getItem("oa.wearlog")});
+  check("run again after a stop between the saves: nothing twice", w6.eval("wearLog.length") === 5,
+    w6.eval("JSON.stringify(wearLog)"));
+  // The laundry reaches disk before the trip mark does.
+  const w7 = await boot({"oa.closet": CLOSET, "oa.wearlog": [], "oa.trips": []});
+  const order = [];
+  w7.eval("trips=[" + JSON.stringify(trip("t7", iso(3), iso(1))) + "]");
+  const origSet = w7.eval("prefSet");
+  w7.prefSetSpy = (k, v) => { order.push(k); return origSet(k, v); };
+  w7.eval("prefSet=(k,v)=>window.prefSetSpy(k,v)");
+  await w7.eval("unpackAndSave()");
+  check("the laundry is saved before the trip is marked",
+    order.indexOf("oa.wearlog") >= 0 && order.indexOf("oa.wearlog") < order.indexOf("oa.trips"), order);
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

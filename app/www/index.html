@@ -4335,7 +4335,9 @@ function unpackTrips(now=Date.now()){
       const qty=Math.max(1,Math.min(p.qty||1,it.count));
       const held=wearLog.filter(w=>w.itemId===it.id&&freeAt(w)>now
         &&dayISO(w.wornAt)>=t.start&&dayISO(w.wornAt)<=t.end).length;
-      for(let k=held;k<qty;k++){ wearLog.push({itemId:it.id,wornAt:unitAt(it.id,at),marked:true}); n++; }
+      // Never past what is owned: a wear logged since the trip holds a unit too.
+      const room=it.count-wearLog.filter(w=>w.itemId===it.id&&freeAt(w)>now).length;
+      for(let k=0;k<Math.min(qty-held,room);k++){ wearLog.push({itemId:it.id,wornAt:unitAt(it.id,at),marked:true}); n++; }
     }
   }
   return n;
@@ -4344,7 +4346,9 @@ function unpackTrips(now=Date.now()){
 async function unpackAndSave(){
   const n=unpackTrips();
   if(n<0) return;
-  await saveTrips(); await saveCloset();
+  // The laundry first: the trip's mark is what stops a second run, so it is saved
+  // only once what it stands for is on disk (pre-push review, 2026-12-31).
+  await saveCloset(); await saveTrips();
   if(n>0) toast(`Back from your trip — ${n} packed item${n===1?"":"s"} put in the laundry`);
 }
 async function saveTrips(){

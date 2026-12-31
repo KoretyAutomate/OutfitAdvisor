@@ -4338,7 +4338,11 @@ function unpackTrips(now=Date.now()){
       // a later delete keeps them as packed and only them (pre-push review).
       const heldW=wearLog.filter(w=>w.itemId===it.id&&freeAt(w)>now
         &&dayISO(w.wornAt)>=t.start&&dayISO(w.wornAt)<=t.end);
-      heldW.forEach(w=>{ w.trip=t.id; });
+      // Worn ones only: a unit put in by hand during the trip stays as it was. The
+      // tag goes on the last wash's record of it too, so an undone wash brings it
+      // back tagged (pre-push review, 2026-12-31).
+      heldW.filter(w=>!w.marked).forEach(w=>{ w.trip=t.id;
+        if(lastWash) for(const r of lastWash.wears) if(r.itemId===w.itemId&&r.wornAt===w.wornAt) r.trip=t.id; });
       const held=heldW.length;
       // Never past what is owned: a wear logged since the trip holds a unit too.
       const room=it.count-wearLog.filter(w=>w.itemId===it.id&&freeAt(w)>now).length;
@@ -4353,7 +4357,7 @@ async function unpackAndSave(){
   if(n<0) return false;
   // The laundry first: the trip's mark is what stops a second run, so it is saved
   // only once what it stands for is on disk (pre-push review, 2026-12-31).
-  await saveCloset(); await saveTrips();
+  await saveCloset(); await saveLastWash(); await saveTrips();
   if(n>0) toast(`Back from your trip — ${n} packed item${n===1?"":"s"} put in the laundry`);
   if(n<=0) return false;
   // A request already out was made from the wardrobe before the unpack: its answer

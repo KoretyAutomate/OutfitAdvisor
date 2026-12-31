@@ -382,6 +382,24 @@ const noonOf = d => new Date(d + "T12:00:00").getTime();
       r.eval("lastWash.wears.length") === 1 && !r.eval("lastWash.wears[0].marked"), r.eval("JSON.stringify(lastWash)"));
   }
 
+  console.log("--- 12. hand-marked laundry stays as it was; the wash undo keeps the tag ---");
+  {
+    // The only shirt marked dirty by hand two days ago, on the trip.
+    const s1 = await boot({"oa.closet": CLOSET, "oa.trips": [trip("ts", iso(3), iso(1), [{id: "shirt-0001", qty: 1}])],
+      "oa.wearlog": [{itemId: "shirt-0001", wornAt: noonOf(iso(2)), marked: true}]});
+    const recs = JSON.parse(s1.eval("JSON.stringify(wearLog)")).filter(r => r.itemId === "shirt-0001");
+    check("a unit marked by hand is not tagged as the trip's", recs.length === 1 && !recs[0].trip, recs);
+    check("so it still counts on the trip's later days", s1.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(1))})`) === 1);
+    // Washed on the trip, drying at the unpack: the wash record gets the tag, saved.
+    const T = Date.now() - 3600000, d = iso(2);
+    const s2 = await boot({"oa.closet": CLOSET, "oa.trips": [trip("tw", iso(3), iso(1), [{id: "shirt-0001", qty: 1}])],
+      "oa.wearlog": [{itemId: "shirt-0001", wornAt: noonOf(d), washedAt: T}],
+      "oa.lastWash": {at: T, loads: ["dark"], wears: [{itemId: "shirt-0001", wornAt: noonOf(d)}], dry: false}});
+    check("the wash record of a tagged unit is tagged", s2.eval("lastWash&&lastWash.wears[0].trip") === "tw",
+      s2.eval("JSON.stringify(lastWash)"));
+    check("and saved so", (JSON.parse(s2.localStorage.getItem("oa.lastWash")) || {wears: [{}]}).wears[0].trip === "tw");
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

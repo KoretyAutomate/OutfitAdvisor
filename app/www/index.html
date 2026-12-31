@@ -6049,7 +6049,12 @@ function unwearDay(day,ids){
   took.kept=[...took.wear,...took.washed].filter(keep).map(w=>w.itemId+"@"+w.wornAt);
   wearLog=[...wearLog.filter(w=>!hit(w)),...took.wear.filter(keep).map(asPacked)];
   washedLog=[...washedLog.filter(w=>!hit(w)),...took.washed.filter(keep).map(asPacked)];
-  if(took.wash.length) lastWash.wears=[...lastWash.wears.filter(w=>!hit(w)),...took.wash.filter(keep).map(asPacked)];
+  // The last wash's record of a kept unit is kept with it, by the unit's own trip —
+  // that record may predate the tag (pre-push review, 2026-12-31).
+  const tripOf=new Map([...took.wear,...took.washed].filter(keep).map(w=>[w.itemId+"@"+w.wornAt,w.trip]));
+  if(took.wash.length) lastWash.wears=[...lastWash.wears.filter(w=>!hit(w)),
+    ...took.wash.filter(w=>tripOf.has(w.itemId+"@"+w.wornAt))
+      .map(w=>({...w,marked:true,trip:tripOf.get(w.itemId+"@"+w.wornAt)}))];
   for(const id of gone) if(Array.isArray(lastWorn[id])){
     took.worn[id]=lastWorn[id].filter(t=>dayISO(t)===day);
     lastWorn[id]=lastWorn[id].filter(t=>dayISO(t)!==day);

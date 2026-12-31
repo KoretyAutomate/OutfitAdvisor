@@ -364,6 +364,24 @@ const noonOf = d => new Date(d + "T12:00:00").getTime();
     check("nothing added: a pending request stands", a3 === false && p3.eval("runSeq") === 5 && p3.eval("runPending") === 5);
   }
 
+  console.log("--- 11. a kept unit keeps its wash undo --------------------------------");
+  {
+    // Washed on the trip, still drying at the unpack; its wash record has no trip tag.
+    const T = Date.now() - 3600000, d = iso(2);
+    const r = await boot({"oa.closet": CLOSET, "oa.trips": [trip("tr", iso(3), iso(1), [{id: "shirt-0001", qty: 1}])],
+      "oa.wearlog": [{itemId: "shirt-0001", wornAt: noonOf(d), washedAt: T}],
+      "oa.outfitlog": [{day: d, occasion: null, temp: 5, peak: 5, rain: 0, wind: 0, picks: {base: "shirt-0001"}, chose: [], at: 1}]});
+    r.eval(`lastWash={at:${T},loads:[laundry.loads[0].id],wears:[{itemId:"shirt-0001",wornAt:${noonOf(d)}}],dry:false}`);
+    check("drying at the unpack, its wash can be undone", r.eval("unwashChanges()") === 1);
+    r.eval("openHistory()");
+    await r.eval(`deleteHistDay(${JSON.stringify(d)})`); for (let i = 0; i < 6; i++) await drain();
+    check("deleted: the unit is kept as packed", JSON.parse(r.eval("JSON.stringify(wearLog)")).some(w => w.itemId === "shirt-0001" && w.marked));
+    check("and its wash can still be undone", r.eval("unwashChanges()") === 1, r.eval("JSON.stringify(lastWash)"));
+    await r.eval("undoHistDelete()"); for (let i = 0; i < 6; i++) await drain();
+    check("undo of the delete: one record in the wash undo, as worn",
+      r.eval("lastWash.wears.length") === 1 && !r.eval("lastWash.wears[0].marked"), r.eval("JSON.stringify(lastWash)"));
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

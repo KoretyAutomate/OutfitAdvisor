@@ -5985,16 +5985,12 @@ function wearDay(day,ids,now=Date.now()){
       continue;
     }
     if([...wearLog,...washedLog].some(w=>w.itemId===id&&!w.marked&&dayISO(w.wornAt)===day)) continue;
-    // A trip already unpacked put this garment in the laundry as packed: the wear
-    // takes that unit's place, and if it has been washed since, only the history
-    // learns of it (pre-push review, 2026-12-31).
-    const t=unpackedTrip(day,id);
-    if(t){
-      const m=wearLog.find(w=>w.itemId===id&&w.marked&&inTrip(w,t)&&freeAt(w)>now);
-      if(m){ wearLog=wearLog.filter(w=>w!==m);
-        const {marked,...rest}=m; wearLog.push({...rest,wornAt:unitAt(id,at)}); }
-      else{ const ts=Array.isArray(lastWorn[id])?lastWorn[id]:[];
-        if(!ts.some(x=>dayISO(x)===day)){ ts.push(at); lastWorn[id]=ts; } }
+    // A trip already unpacked put this garment in the laundry as packed, and that
+    // unit stands for the wear as it is — its timing and any wash of it untouched
+    // (pre-push review, 2026-12-31): only the history learns of the day.
+    if(unpackedTrip(day,id)){
+      const ts=Array.isArray(lastWorn[id])?lastWorn[id]:[];
+      if(!ts.some(x=>dayISO(x)===day)){ ts.push(at); lastWorn[id]=ts; }
       continue;
     }
     wearLog.push({itemId:id,wornAt:unitAt(id,at)});
@@ -6004,7 +6000,6 @@ function wearDay(day,ids,now=Date.now()){
 function unpackedTrip(day,id){
   return trips.find(t=>t.unpacked&&t.start<=day&&day<=t.end&&(t.packed||[]).some(p=>p.id===id))||null;
 }
-const inTrip=(w,t)=>dayISO(w.wornAt)>=t.start&&dayISO(w.wornAt)<=t.end;
 /* An edit or a delete takes a garment OFF a day: it was not worn then — out of the
    laundry, what it released, the history, and the last wash's undo record, which
    would otherwise put it back (pre-push review, 2026-12-30). Units put in by hand

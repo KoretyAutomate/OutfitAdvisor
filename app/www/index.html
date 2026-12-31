@@ -4362,9 +4362,11 @@ async function unpackAndSave(){
   if(n<=0) return false;
   // A request already out was made from the wardrobe before the unpack: its answer
   // is dropped (run() checks runSeq) and the advisor is asked again (pre-push review).
-  let again=false;
-  if(runPending){ runSeq++; runPending=0; adviceWanted=true; again=true; }
-  return dropHeldAdvice()||again;
+  const dropped=dropHeldAdvice();
+  // Started again here: the card left standing may still fit, and refreshForDay
+  // would then not ask (pre-push review, 2026-12-31).
+  if(runPending){ runSeq++; runPending=0; adviceWanted=true; run(); }
+  return dropped;
 }
 /* Today's advice, not yet worn, that names a garment now in the laundry is taken
    down, and its saved copy with it, so it is asked for again (pre-push review,
@@ -5857,9 +5859,9 @@ function dirtyOn(id,day,since=""){
     // A day of a trip already unpacked, judged after it: its suitcase unit (counted
     // above, as laundry) stands for that wear — once — where there is one
     // (pre-push review, 2026-12-31).
-    // On an unpacked trip a logged day is evidence enough whenever it was logged: its
-    // wear goes to the history only, never to a record (wearDay).
-    else if(e.day>=from&&(e.hand||e.day>=known||!!unpackedTrip(e.day,id))&&!packedFor(e.day,id,day)) n++;
+    // A wear wearDay left to the history only (`packed`, on an unpacked trip) is
+    // evidence enough whenever it was logged (pre-push review, 2026-12-31).
+    else if(e.day>=from&&(e.hand||e.day>=known||(e.packed||[]).includes(id))&&!packedFor(e.day,id,day)) n++;
   }
   return n;
 }
@@ -6024,6 +6026,9 @@ function wearDay(day,ids,now=Date.now()){
     if(ut&&suitcaseUnit(ut,id)){
       const ts=Array.isArray(lastWorn[id])?lastWorn[id]:[];
       if(!ts.some(x=>dayISO(x)===day)){ ts.push(at); lastWorn[id]=ts; }
+      // The day's entry says so: dirtyOn counts it with no laundry record.
+      const e=outfitLog.find(x=>x.day===day);
+      if(e&&!(e.packed||[]).includes(id)) e.packed=[...(e.packed||[]),id];
       continue;
     }
     wearLog.push({itemId:id,wornAt:unitAt(id,at)});

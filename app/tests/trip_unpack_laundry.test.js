@@ -349,9 +349,15 @@ const noonOf = d => new Date(d + "T12:00:00").getTime();
     check("and still counts on the trip's later days", q.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(1))})`) === 1);
     // A request out when the unpack runs is superseded.
     const p = await boot({"oa.closet": CLOSET, "oa.wearlog": [], "oa.trips": [trip("tp", iso(2), iso(0), tp)]});
-    p.eval(`runSeq=5; runPending=5; trips[0].end=${JSON.stringify(iso(1))}`);
-    const again = await p.eval("unpackAndSave()");
-    check("a pending request is superseded and asked again", again === true && p.eval("runSeq") === 6 && p.eval("runPending") === 0);
+    const askedP = [];
+    p.fetch = async url => { askedP.push(String(url)); return new Promise(() => {}); };   // never answers
+    // A card that still fits stays up (it names nothing unpacked): the request must restart anyway.
+    p.eval(`state.lat=40.7; state.lon=-74.0; state.city=""; lastRes={picks:{bottoms:"chino-0001"}}; runSeq=5; runPending=5;
+      trips[0].end=${JSON.stringify(iso(1))}`);
+    await p.eval("unpackAndSave()");
+    for (let i = 0; i < 10; i++) await drain();
+    check("a pending request is superseded", p.eval("runSeq") > 5 && p.eval("runPending") !== 5, [p.eval("runSeq"), p.eval("runPending")]);
+    check("and a new one is started, though the card still fits", askedP.some(u => /open-meteo|\/advice/.test(u)), askedP);
     const p2 = await boot({"oa.closet": CLOSET, "oa.wearlog": [], "oa.trips": [trip("tp2", iso(2), iso(0), tp)]});
     p2.eval(`runSeq=5; runPending=0; trips[0].end=${JSON.stringify(iso(1))}`);
     await p2.eval("unpackAndSave()");
@@ -412,6 +418,18 @@ const noonOf = d => new Date(d + "T12:00:00").getTime();
     check("edited to the packed shirt: dirty the next trip day", u.eval(`dirtyOn("shirt-0001",${JSON.stringify(d2)})`) === 1,
       u.eval(`dirtyOn("shirt-0001",${JSON.stringify(d2)})`));
     check("and counted once after the trip", u.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(0))})`) === 1);
+    check("the entry records the history-only wear, on disk", (JSON.parse(u.localStorage.getItem("oa.outfitlog"))
+      .find(e => e.day === d1) || {}).packed?.includes("shirt-0001"), u.localStorage.getItem("oa.outfitlog"));
+  }
+
+  console.log("--- 14. an old trip's ordinary entries are not made evidence by the unpack ---");
+  {
+    // A 12-day-old ordinary wear on a trip that ended 10 days ago; history from before is unknown.
+    const v = await boot({"oa.closet": CLOSET, "oa.wearlog": [], "oa.trips": [trip("tv", iso(12), iso(10), [{id: "shirt-0001", qty: 1}])],
+      "oa.outfitlog": [{day: iso(12), occasion: null, temp: 5, peak: 5, rain: 0, wind: 0, picks: {base: "shirt-0001"}, chose: [], at: 1}]});
+    v.eval("washedSince=Date.now()-3600000");
+    check("unpacking alone does not make it dirty later", v.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(11))})`) === 0,
+      v.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(11))})`));
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

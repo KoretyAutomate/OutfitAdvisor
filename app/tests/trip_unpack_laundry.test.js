@@ -323,6 +323,47 @@ const noonOf = d => new Date(d + "T12:00:00").getTime();
       k.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(9))})`));
   }
 
+  console.log("--- 10. only the unpack's own units are kept; a pending request is dropped ---");
+  {
+    // Old trip (no units). A wear on its first day, washed during the trip, is deleted:
+    // it was never a suitcase unit, so it simply goes.
+    const tp = [{id: "shirt-0001", qty: 1}];
+    const m = await boot({"oa.closet": CLOSET, "oa.wearlog": [], "oa.trips": [trip("tm", iso(12), iso(10), tp)],
+      "oa.washed": [{itemId: "shirt-0001", wornAt: noonOf(iso(12)), freeAt: noonOf(iso(11))}],
+      "oa.outfitlog": [{day: iso(12), occasion: null, temp: 5, peak: 5, rain: 0, wind: 0, picks: {base: "shirt-0001"}, chose: [], at: 1}]});
+    m.eval("washedSince=Date.now()-60*86400000");
+    m.eval("openHistory()");
+    await m.eval(`deleteHistDay(${JSON.stringify(iso(12))})`); for (let i = 0; i < 6; i++) await drain();
+    check("a wear that was never a suitcase unit is not kept as one",
+      !JSON.parse(m.eval("JSON.stringify([...wearLog,...washedLog])")).some(r => r.itemId === "shirt-0001"),
+      m.eval("JSON.stringify([...wearLog,...washedLog])"));
+    m.eval(`putEntry({day:${JSON.stringify(iso(10))},occasion:null,temp:5,peak:5,rain:0,wind:0,picks:{base:"shirt-0001"},chose:["base"],at:2,hand:true});
+      wearDay(${JSON.stringify(iso(10))},["shirt-0001"])`);
+    check("so the trip's last day logged after is dirty the next day", m.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(9))})`) === 1,
+      m.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(9))})`));
+    // The unpack tags the trip's own held wears.
+    const q = await boot({"oa.closet": CLOSET, "oa.trips": [trip("tq", iso(3), iso(1), tp)],
+      "oa.wearlog": [{itemId: "shirt-0001", wornAt: noonOf(iso(2))}]});
+    check("a held trip wear is tagged as the trip's unit, still worn",
+      JSON.parse(q.eval("JSON.stringify(wearLog)")).some(r => r.trip === "tq" && !r.marked));
+    check("and still counts on the trip's later days", q.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(1))})`) === 1);
+    // A request out when the unpack runs is superseded.
+    const p = await boot({"oa.closet": CLOSET, "oa.wearlog": [], "oa.trips": [trip("tp", iso(2), iso(0), tp)]});
+    p.eval(`runSeq=5; runPending=5; trips[0].end=${JSON.stringify(iso(1))}`);
+    const again = await p.eval("unpackAndSave()");
+    check("a pending request is superseded and asked again", again === true && p.eval("runSeq") === 6 && p.eval("runPending") === 0);
+    const p2 = await boot({"oa.closet": CLOSET, "oa.wearlog": [], "oa.trips": [trip("tp2", iso(2), iso(0), tp)]});
+    p2.eval(`runSeq=5; runPending=0; trips[0].end=${JSON.stringify(iso(1))}`);
+    await p2.eval("unpackAndSave()");
+    check("with none pending, nothing is superseded", p2.eval("runSeq") === 5);
+    // The unpack adds nothing (all held already): a pending request stands.
+    const p3 = await boot({"oa.closet": CLOSET, "oa.trips": [trip("tp3", iso(2), iso(0), tp)],
+      "oa.wearlog": [{itemId: "shirt-0001", wornAt: noonOf(iso(1))}]});
+    p3.eval(`runSeq=5; runPending=5; trips[0].end=${JSON.stringify(iso(1))}`);
+    const a3 = await p3.eval("unpackAndSave()");
+    check("nothing added: a pending request stands", a3 === false && p3.eval("runSeq") === 5 && p3.eval("runPending") === 5);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

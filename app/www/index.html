@@ -4334,8 +4334,12 @@ function unpackTrips(now=Date.now()){
     for(const p of t.packed){
       const it=closet.find(i=>i.id===p.id); if(!it||neverWashed(it)) continue;
       const qty=Math.max(1,Math.min(p.qty||1,it.count));
-      const held=wearLog.filter(w=>w.itemId===it.id&&freeAt(w)>now
-        &&dayISO(w.wornAt)>=t.start&&dayISO(w.wornAt)<=t.end).length;
+      // The trip's own wears still held stand as its units: tagged with the trip, so
+      // a later delete keeps them as packed and only them (pre-push review).
+      const heldW=wearLog.filter(w=>w.itemId===it.id&&freeAt(w)>now
+        &&dayISO(w.wornAt)>=t.start&&dayISO(w.wornAt)<=t.end);
+      heldW.forEach(w=>{ w.trip=t.id; });
+      const held=heldW.length;
       // Never past what is owned: a wear logged since the trip holds a unit too.
       const room=it.count-wearLog.filter(w=>w.itemId===it.id&&freeAt(w)>now).length;
       for(let k=0;k<Math.min(qty-held,room);k++){ wearLog.push({itemId:it.id,wornAt:unitAt(it.id,at),marked:true,trip:t.id}); n++; }
@@ -4351,7 +4355,12 @@ async function unpackAndSave(){
   // only once what it stands for is on disk (pre-push review, 2026-12-31).
   await saveCloset(); await saveTrips();
   if(n>0) toast(`Back from your trip — ${n} packed item${n===1?"":"s"} put in the laundry`);
-  return n>0&&dropHeldAdvice();
+  if(n<=0) return false;
+  // A request already out was made from the wardrobe before the unpack: its answer
+  // is dropped (run() checks runSeq) and the advisor is asked again (pre-push review).
+  let again=false;
+  if(runPending){ runSeq++; runPending=0; adviceWanted=true; again=true; }
+  return dropHeldAdvice()||again;
 }
 /* Today's advice, not yet worn, that names a garment now in the laundry is taken
    down, and its saved copy with it, so it is asked for again (pre-push review,
@@ -6020,7 +6029,7 @@ function packedFor(wornDay,id,day){ const t=unpackedTrip(wornDay,id); return !!t
 function suitcaseUnit(t,id){ return [...wearLog,...washedLog].some(w=>w.itemId===id&&w.trip===t.id); }
 /* A suitcase unit is laundry from the trip's end on: judging a day of the trip
    itself it is not there yet (pre-push review, 2026-12-31). */
-function unitBy(r,day){ const t=r.trip&&trips.find(x=>x.id===r.trip); return !t||day>t.end; }
+function unitBy(r,day){ const t=r.marked&&r.trip&&trips.find(x=>x.id===r.trip); return !t||day>t.end; }
 /* The trip already unpacked (unpackTrips) that covers `day` and packed `id`. */
 function unpackedTrip(day,id){
   return trips.find(t=>t.unpacked&&t.start<=day&&day<=t.end&&(t.packed||[]).some(p=>p.id===id))||null;
@@ -6034,7 +6043,7 @@ function unpackedTrip(day,id){
    rewearDay. */
 function unwearDay(day,ids){
   const gone=new Set(ids), hit=w=>gone.has(w.itemId)&&!w.marked&&dayISO(w.wornAt)===day;
-  const keep=w=>!!unpackedTrip(day,w.itemId), asPacked=w=>({...w,marked:true,trip:unpackedTrip(day,w.itemId).id});
+  const keep=w=>!!w.trip, asPacked=w=>({...w,marked:true});
   const took={wear:wearLog.filter(hit),washed:washedLog.filter(hit),worn:{},
     wash:lastWash?lastWash.wears.filter(hit):[],washAt:lastWash?lastWash.at:null};
   took.kept=[...took.wear,...took.washed].filter(keep).map(w=>w.itemId+"@"+w.wornAt);

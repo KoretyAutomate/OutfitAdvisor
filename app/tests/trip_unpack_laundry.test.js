@@ -185,7 +185,8 @@ const noonOf = d => new Date(d + "T12:00:00").getTime();
     check("undo: the day's history back, the unit unchanged", JSON.stringify(sw()) === sw0
       && a.eval(`recentWorn()["sweat-0001"]`) === 2, sw());
     // D: washed since the unpack: logging a trip day adds history only.
-    a.eval(`wearLog=wearLog.filter(r=>r.itemId!=="shirt-0001")`);
+    a.eval(`for(const r of wearLog) if(r.itemId==="shirt-0001"){ r.washedAt=Date.now()-2000; r.driedAt=Date.now()-1000; }`);
+    await a.eval("saveCloset()");   // washed and dry: released, its trip kept
     a.eval(`editHistDay(${JSON.stringify(day)})`); a.eval(`histDraft.base="shirt-0001"`);
     await a.eval("saveHistEdit()"); for (let i = 0; i < 6; i++) await drain();
     check("washed since: no laundry comes back", shirts(a).length === 0, shirts(a));
@@ -281,6 +282,45 @@ const noonOf = d => new Date(d + "T12:00:00").getTime();
     check("launch: the saved advice naming the sweater is gone", (h.localStorage.getItem("oa.today") || "") === "",
       h.localStorage.getItem("oa.today"));
     check("launch: the advisor is asked again", asked.some(u => /geocod|open-meteo|\/advice/.test(u)), asked);
+  }
+
+  console.log("--- 9. suitcase units carry their trip ---------------------------------");
+  {
+    const two = [{id: "tee-000001", qty: 2}];
+    const d1 = iso(4), d2 = iso(3);
+    // Two tees packed; the first day's wear logged BEFORE the unpack (a record).
+    const j = await boot({"oa.closet": CLOSET, "oa.trips": [trip("tj", d1, iso(2), two)],
+      "oa.wearlog": [{itemId: "tee-000001", wornAt: noonOf(d1)}],
+      "oa.outfitlog": [{day: d1, occasion: null, temp: 5, peak: 5, rain: 0, wind: 0, picks: {inner: "tee-000001"}, chose: [], at: 1}]});
+    const units = JSON.parse(j.eval("JSON.stringify(wearLog)"));
+    check("the unpack's unit carries its trip", units.some(r => r.marked && r.trip === "tj"), units);
+    j.eval("openHistory()");
+    await j.eval(`deleteHistDay(${JSON.stringify(d1)})`); for (let i = 0; i < 6; i++) await drain();
+    check("a deleted trip-day wear no longer counts on the next trip day",
+      j.eval(`dirtyOn("tee-000001",${JSON.stringify(d2)})`) === 0, j.eval(`dirtyOn("tee-000001",${JSON.stringify(d2)})`));
+    check("after the trip, both suitcase units count", j.eval(`dirtyOn("tee-000001",${JSON.stringify(iso(1))})`) === 2);
+    // Added again (by hand): counted once on the next trip day, not twice.
+    j.eval(`putEntry({day:${JSON.stringify(d1)},occasion:null,temp:5,peak:5,rain:0,wind:0,picks:{inner:"tee-000001"},chose:["inner"],at:2,hand:true});
+      wearDay(${JSON.stringify(d1)},["tee-000001"])`);
+    check("re-added: once on the next trip day", j.eval(`dirtyOn("tee-000001",${JSON.stringify(d2)})`) === 1,
+      j.eval(`dirtyOn("tee-000001",${JSON.stringify(d2)})`));
+    check("and still two after the trip", j.eval(`dirtyOn("tee-000001",${JSON.stringify(iso(1))})`) === 2);
+    check("so one tee is offered on the next trip day", j.eval(`cleanOn(closet.find(i=>i.id==="tee-000001"),${JSON.stringify(d2)},trips[0])`) === true);
+
+    // A trip ended past the wash window: unpacked with no units; its wears still count.
+    const k = await boot({"oa.closet": CLOSET, "oa.wearlog": [], "oa.trips": [trip("tk", iso(12), iso(10), [{id: "shirt-0001", qty: 1}, {id: "sweat-0001", qty: 1}])]});
+    check("old trip: marked, no units", JSON.parse(k.localStorage.getItem("oa.trips"))[0].unpacked === true && k.eval("wearLog.length") === 0);
+    k.eval(`washedSince=Date.now()-60*86400000; putEntry({day:${JSON.stringify(iso(11))},occasion:null,temp:5,peak:5,rain:0,wind:0,
+      picks:{base:"shirt-0001"},chose:["base"],at:2,hand:true}); wearDay(${JSON.stringify(iso(11))},["shirt-0001"])`);
+    check("a wear logged for it goes through the laundry as usual",
+      JSON.parse(k.eval("JSON.stringify([...wearLog,...washedLog])")).some(r => r.itemId === "shirt-0001" && !r.marked));
+    // A day logged with no laundry record at all (as before this build): still counted.
+    k.eval(`putEntry({day:${JSON.stringify(iso(12))},occasion:null,temp:5,peak:5,rain:0,wind:0,
+      picks:{mid:"sweat-0001"},chose:["mid"],at:3,hand:true})`);
+    check("a recordless trip day of an old trip still counts after it", k.eval(`dirtyOn("sweat-0001",${JSON.stringify(iso(9))})`) === 1,
+      k.eval(`dirtyOn("sweat-0001",${JSON.stringify(iso(9))})`));
+    check("and the shirt is dirty two days later", k.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(9))})`) === 1,
+      k.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(9))})`));
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

@@ -12,7 +12,9 @@
  *   - once per trip; saved to disk with the trip marked; a toast says how many;
  *   - not while the trip is still on (its last day included), nor for an unpacked
  *     trip; a trip ended past the wash window is marked and adds nothing;
- *   - it runs at launch, and on coming back to the foreground after midnight.
+ *   - it runs at launch, and on coming back to the foreground after midnight;
+ *   - a trip day logged, edited or deleted after the unpack swaps a packed unit for
+ *     a worn one and back, never adding or freeing one (pre-push review, 2026-12-31).
  *
  * Loads the REAL app/www/index.html in jsdom. Run: npm test
  */
@@ -132,6 +134,62 @@ const noonOf = d => new Date(d + "T12:00:00").getTime();
   await w7.eval("unpackAndSave()");
   check("the laundry is saved before the trip is marked",
     order.indexOf("oa.wearlog") >= 0 && order.indexOf("oa.wearlog") < order.indexOf("oa.trips"), order);
+
+  console.log("--- 6. the history changes a trip day after the unpack ----------------");
+  {
+    const C2 = CLOSET.map(i => i.id === "shirt-0001" ? {...i, count: 2} : i);
+    const fetchStub = async url => {
+      const u = String(url);
+      if (u.includes("open-meteo.com/v1/forecast")) {
+        const day = new URL(u).searchParams.get("start_date"), time = [], tt = [];
+        for (let h = 0; h < 24; h++) { time.push(`${day}T${String(h).padStart(2, "0")}:00`); tt.push(5); }
+        return {ok: true, status: 200, json: async () => ({timezone: "UTC", daily: {time: [day], temperature_2m_max: [5],
+          temperature_2m_min: [5], apparent_temperature_max: [5], apparent_temperature_min: [5],
+          precipitation_probability_max: [0], wind_speed_10m_max: [2], weather_code: [3]},
+          hourly: {time, temperature_2m: tt, apparent_temperature: tt}})};
+      }
+      return {ok: true, status: 200, json: async () => ({})};
+    };
+    const one = [{id: "shirt-0001", qty: 1}, {id: "sweat-0001", qty: 1}];
+    const day = iso(2);
+    // A: two shirts owned, one packed and unpacked; then a trip day is logged by hand.
+    const a = await boot({"oa.closet": C2, "oa.wearlog": [], "oa.trips": [trip("ta", iso(3), iso(1), one)]});
+    a.fetch = fetchStub;
+    a.eval("state.lat=40.7; state.lon=-74.0; home=null");
+    const shirts = x => JSON.parse(x.eval("JSON.stringify(wearLog)")).filter(r => r.itemId === "shirt-0001");
+    check("unpacked: one shirt in, as packed", shirts(a).length === 1 && shirts(a)[0].marked);
+    a.eval("openHistory()"); a.document.getElementById("histAdd").click();
+    const inp = a.document.getElementById("histAddDay"); inp.value = day; inp.dispatchEvent(new a.Event("change"));
+    a.eval(`histDraft={base:"shirt-0001"}`);
+    await a.eval("saveHistEdit()"); for (let i = 0; i < 6; i++) await drain();
+    check("a trip day logged after: the wear takes the packed unit's place", shirts(a).length === 1
+      && !shirts(a)[0].marked && a.eval(`dayISO(${shirts(a)[0].wornAt})`) === day, shirts(a));
+    check("so the other shirt is still offered", a.eval(`avail(closet.find(i=>i.id==="shirt-0001"))`) === 1);
+    // C: edited to the sweater: the shirt goes back to packed, the sweater becomes worn.
+    a.eval(`editHistDay(${JSON.stringify(day)})`); a.eval(`histDraft.base="sweat-0001"`);
+    await a.eval("saveHistEdit()"); for (let i = 0; i < 6; i++) await drain();
+    const all = JSON.parse(a.eval("JSON.stringify(wearLog)"));
+    check("edited: the shirt is back as packed, the sweater worn, one each",
+      shirts(a).length === 1 && shirts(a)[0].marked && all.filter(r => r.itemId === "sweat-0001").length === 1
+      && !all.find(r => r.itemId === "sweat-0001").marked, all);
+    // B: deleting that day keeps the sweater in the laundry, as packed; undo restores it.
+    await a.eval(`deleteHistDay(${JSON.stringify(day)})`); for (let i = 0; i < 6; i++) await drain();
+    const sw = () => JSON.parse(a.eval("JSON.stringify(wearLog)")).filter(r => r.itemId === "sweat-0001");
+    check("deleted: the sweater came home packed, so it stays in, as packed", sw().length === 1 && sw()[0].marked, sw());
+    check("and is not worn in the history", !JSON.parse(a.eval("JSON.stringify(recentWorn())"))["sweat-0001"]);
+    await a.eval("undoHistDelete()"); for (let i = 0; i < 6; i++) await drain();
+    check("undo: worn again, still one unit", sw().length === 1 && !sw()[0].marked, sw());
+    // D: washed since the unpack: logging a trip day adds history only.
+    a.eval(`wearLog=wearLog.filter(r=>r.itemId!=="shirt-0001")`);
+    a.eval(`editHistDay(${JSON.stringify(day)})`); a.eval(`histDraft.base="shirt-0001"`);
+    await a.eval("saveHistEdit()"); for (let i = 0; i < 6; i++) await drain();
+    check("washed since: no laundry comes back", shirts(a).length === 0, shirts(a));
+    check("but the history knows it was worn", a.eval(`recentWorn()["shirt-0001"]`) === 2);
+    // A garment that was not packed is not the suitcase's: it goes in as worn.
+    a.eval(`wearDay(${JSON.stringify(day)},["chino-0001"])`);
+    check("an unpacked garment on a trip day goes in as worn", JSON.parse(a.eval("JSON.stringify(wearLog)"))
+      .filter(r => r.itemId === "chino-0001" && !r.marked).length === 1);
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

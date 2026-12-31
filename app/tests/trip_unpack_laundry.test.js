@@ -400,6 +400,20 @@ const noonOf = d => new Date(d + "T12:00:00").getTime();
     check("and saved so", (JSON.parse(s2.localStorage.getItem("oa.lastWash")) || {wears: [{}]}).wears[0].trip === "tw");
   }
 
+  console.log("--- 13. an old entry edited on an unpacked trip still counts -----------");
+  {
+    const d1 = iso(3), d2 = iso(2);
+    // History began after the trip's first day (as after an upgrade); the entry is not by hand.
+    const u = await boot({"oa.closet": CLOSET, "oa.wearlog": [], "oa.trips": [trip("tu", d1, iso(1), [{id: "shirt-0001", qty: 1}])],
+      "oa.outfitlog": [{day: d1, occasion: null, temp: 5, peak: 5, rain: 0, wind: 0, picks: {base: "chino-0001"}, chose: [], at: 1}]});
+    u.eval("washedSince=Date.now()-86400000");
+    u.eval(`editHistDay(${JSON.stringify(d1)})`); u.eval(`histDraft.base="shirt-0001"`);
+    await u.eval("saveHistEdit()"); for (let i = 0; i < 6; i++) await drain();
+    check("edited to the packed shirt: dirty the next trip day", u.eval(`dirtyOn("shirt-0001",${JSON.stringify(d2)})`) === 1,
+      u.eval(`dirtyOn("shirt-0001",${JSON.stringify(d2)})`));
+    check("and counted once after the trip", u.eval(`dirtyOn("shirt-0001",${JSON.stringify(iso(0))})`) === 1);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

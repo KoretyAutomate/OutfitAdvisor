@@ -5857,7 +5857,9 @@ function dirtyOn(id,day,since=""){
     // A day of a trip already unpacked, judged after it: its suitcase unit (counted
     // above, as laundry) stands for that wear — once — where there is one
     // (pre-push review, 2026-12-31).
-    else if(e.day>=from&&(e.hand||e.day>=known)&&!packedFor(e.day,id,day)) n++;
+    // On an unpacked trip a logged day is evidence enough whenever it was logged: its
+    // wear goes to the history only, never to a record (wearDay).
+    else if(e.day>=from&&(e.hand||e.day>=known||!!unpackedTrip(e.day,id))&&!packedFor(e.day,id,day)) n++;
   }
   return n;
 }

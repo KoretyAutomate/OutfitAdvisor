@@ -1738,7 +1738,8 @@ function releaseWears(gone,now=Date.now()){
   for(const w of gone){
     if(!washesId(w.itemId)) continue;
     washedLog=washedLog.filter(x=>!(x.itemId===w.itemId&&x.wornAt===w.wornAt));
-    washedLog.push({itemId:w.itemId,wornAt:w.wornAt,freeAt:Math.min(freeAt(w),now),...(w.marked?{marked:true}:{})});
+    washedLog.push({itemId:w.itemId,wornAt:w.wornAt,freeAt:Math.min(freeAt(w),now),...(w.marked?{marked:true}:{}),
+      ...(w.trip?{trip:w.trip}:{})});
   }
   washedLog=washedLog.filter(w=>w.wornAt>=now-WASHED_KEEP_DAYS*DAY_MS);
 }
@@ -2054,7 +2055,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.75";
+const WEB_BUILD="1.76";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -4315,6 +4316,70 @@ function paintTripNote(){
   } else tn.style.display="none";
 }
 
+/* Home from a trip (user, 2026-12-31: "Laundry isn't added after the trip for what's
+   been packed"; asked, everything packed): the day after it ends, every washable unit
+   that went in the suitcase goes in the laundry, worn or not, less the units its trip
+   wears hold already. Put in as `marked` — in the laundry, not a day it was worn.
+   Once per trip (`unpacked`); a trip ended past the wash window is only marked, as
+   its clothes would be back by now. Returns how many units went in, or -1 if nothing
+   changed. */
+function unpackTrips(now=Date.now()){
+  const today=dayISO(now), from=isoAdd(today,-COOLDOWN_DAYS);
+  let n=-1;
+  for(const t of trips){
+    if(t.unpacked||!t.packed||!t.packed.length||!(t.end<today)) continue;
+    t.unpacked=true; n=Math.max(n,0);
+    if(t.end<from) continue;
+    const at=Math.min(new Date(t.end+"T20:00:00").getTime(),now);
+    for(const p of t.packed){
+      const it=closet.find(i=>i.id===p.id); if(!it||neverWashed(it)) continue;
+      const qty=Math.max(1,Math.min(p.qty||1,it.count));
+      // The trip's own wears still held stand as its units: tagged with the trip, so
+      // a later delete keeps them as packed and only them (pre-push review).
+      const heldW=wearLog.filter(w=>w.itemId===it.id&&freeAt(w)>now
+        &&dayISO(w.wornAt)>=t.start&&dayISO(w.wornAt)<=t.end);
+      // Worn ones only: a unit put in by hand during the trip stays as it was. The
+      // tag goes on the last wash's record of it too, so an undone wash brings it
+      // back tagged (pre-push review, 2026-12-31).
+      heldW.filter(w=>!w.marked).forEach(w=>{ w.trip=t.id;
+        if(lastWash) for(const r of lastWash.wears) if(r.itemId===w.itemId&&r.wornAt===w.wornAt) r.trip=t.id; });
+      const held=heldW.length;
+      // Never past what is owned: a wear logged since the trip holds a unit too.
+      const room=it.count-wearLog.filter(w=>w.itemId===it.id&&freeAt(w)>now).length;
+      for(let k=0;k<Math.min(qty-held,room);k++){ wearLog.push({itemId:it.id,wornAt:unitAt(it.id,at),marked:true,trip:t.id}); n++; }
+    }
+  }
+  return n;
+}
+/* Run at launch and on coming back to the foreground: a trip ends at midnight. */
+async function unpackAndSave(){
+  const n=unpackTrips();
+  if(n<0) return false;
+  // The laundry first: the trip's mark is what stops a second run, so it is saved
+  // only once what it stands for is on disk (pre-push review, 2026-12-31).
+  await saveCloset(); await saveLastWash(); await saveTrips();
+  if(n>0) toast(`Back from your trip — ${n} packed item${n===1?"":"s"} put in the laundry`);
+  if(n<=0) return false;
+  // A request already out was made from the wardrobe before the unpack: its answer
+  // is dropped (run() checks runSeq) and the advisor is asked again (pre-push review).
+  const dropped=dropHeldAdvice();
+  // Started again here: the card left standing may still fit, and refreshForDay
+  // would then not ask (pre-push review, 2026-12-31).
+  if(runPending){ runSeq++; runPending=0; adviceWanted=true; run(); }
+  return dropped;
+}
+/* Today's advice, not yet worn, that names a garment now in the laundry is taken
+   down, and its saved copy with it, so it is asked for again (pre-push review,
+   2026-12-31). True if it was. */
+function dropHeldAdvice(){
+  if(!lastRes||wearRecord()) return false;
+  const held=Object.values(lastRes.picks||{}).some(id=>{
+    const it=closet.find(i=>i.id===id); return !!it&&!neverWashed(it)&&avail(it)<1; });
+  if(!held) return false;
+  lastRes=null; lastOutfit=null; lastText=""; $("outfitCard").style.display="none";
+  adviceWanted=true; prefSet(TODAY_KEY,"");
+  return true;
+}
 async function saveTrips(){
   // prune long-past trips — otherwise the phone keeps a record of every place the
   // user has ever been, forever
@@ -5783,15 +5848,20 @@ function dirtyOn(id,day,since=""){
   // have been washed in the hours before, and that release was never kept.
   const known=dayISO(washedFrom()+DAY_MS-1);
   const live=wearLog.filter(w=>w.itemId===id), liveAt=new Set(live.map(w=>w.wornAt));
-  const recs=[...live.map(w=>({wornAt:w.wornAt,freeAt:freeAt(w),marked:!!w.marked})),
-              ...washedLog.filter(w=>w.itemId===id&&!liveAt.has(w.wornAt))].filter(r=>dayISO(r.wornAt)>=since);
+  const recs=[...live.map(w=>({wornAt:w.wornAt,freeAt:freeAt(w),marked:!!w.marked,...(w.trip?{trip:w.trip}:{})})),
+              ...washedLog.filter(w=>w.itemId===id&&!liveAt.has(w.wornAt))].filter(r=>dayISO(r.wornAt)>=since&&unitBy(r,day));
   const logged=new Set(outfitLog.map(e=>e.day));
   let n=recs.filter(r=>dayISO(r.wornAt)<day&&r.freeAt>t&&(r.marked||!logged.has(dayISO(r.wornAt)))).length;
   for(const e of outfitLog){
     if(!(e.day<day&&e.day>=since)||!Object.values(e.picks||{}).includes(id)) continue;
     const that=recs.filter(r=>!r.marked&&dayISO(r.wornAt)===e.day);
     if(that.length){ if(that.some(r=>r.freeAt>t)) n++; }
-    else if(e.day>=from&&(e.hand||e.day>=known)) n++;
+    // A day of a trip already unpacked, judged after it: its suitcase unit (counted
+    // above, as laundry) stands for that wear — once — where there is one
+    // (pre-push review, 2026-12-31).
+    // A wear wearDay left to the history only (`packed`, on an unpacked trip) is
+    // evidence enough whenever it was logged (pre-push review, 2026-12-31).
+    else if(e.day>=from&&(e.hand||e.day>=known||(e.packed||[]).includes(id))&&!packedFor(e.day,id,day)) n++;
   }
   return n;
 }
@@ -5949,19 +6019,53 @@ function wearDay(day,ids,now=Date.now()){
       continue;
     }
     if([...wearLog,...washedLog].some(w=>w.itemId===id&&!w.marked&&dayISO(w.wornAt)===day)) continue;
+    // A trip already unpacked put this garment in the laundry as packed (a unit
+    // tagged with the trip, live or released), and that unit stands for the wear as it is — its timing and any wash of it untouched
+    // (pre-push review, 2026-12-31): only the history learns of the day.
+    const ut=unpackedTrip(day,id);
+    if(ut&&suitcaseUnit(ut,id)){
+      const ts=Array.isArray(lastWorn[id])?lastWorn[id]:[];
+      if(!ts.some(x=>dayISO(x)===day)){ ts.push(at); lastWorn[id]=ts; }
+      // The day's entry says so: dirtyOn counts it with no laundry record.
+      const e=outfitLog.find(x=>x.day===day);
+      if(e&&!(e.packed||[]).includes(id)) e.packed=[...(e.packed||[]),id];
+      continue;
+    }
     wearLog.push({itemId:id,wornAt:unitAt(id,at)});
   }
+}
+/* A laundry unit the trip's unpack put in for `id` (or a wear it kept as packed),
+   in the laundry or released from it. */
+function packedFor(wornDay,id,day){ const t=unpackedTrip(wornDay,id); return !!t&&day>t.end&&suitcaseUnit(t,id); }
+function suitcaseUnit(t,id){ return [...wearLog,...washedLog].some(w=>w.itemId===id&&w.trip===t.id); }
+/* A suitcase unit is laundry from the trip's end on: judging a day of the trip
+   itself it is not there yet (pre-push review, 2026-12-31). */
+function unitBy(r,day){ const t=r.marked&&r.trip&&trips.find(x=>x.id===r.trip); return !t||day>t.end; }
+/* The trip already unpacked (unpackTrips) that covers `day` and packed `id`. */
+function unpackedTrip(day,id){
+  return trips.find(t=>t.unpacked&&t.start<=day&&day<=t.end&&(t.packed||[]).some(p=>p.id===id))||null;
 }
 /* An edit or a delete takes a garment OFF a day: it was not worn then — out of the
    laundry, what it released, the history, and the last wash's undo record, which
    would otherwise put it back (pre-push review, 2026-12-30). Units put in by hand
-   (`marked`) stay. Returns what it took, for rewearDay. */
+   (`marked`) stay. On a day of a trip already unpacked, a packed garment came home
+   in the suitcase all the same: its unit stays in the laundry as packed (`marked`)
+   rather than going (pre-push review, 2026-12-31). Returns what it took, for
+   rewearDay. */
 function unwearDay(day,ids){
   const gone=new Set(ids), hit=w=>gone.has(w.itemId)&&!w.marked&&dayISO(w.wornAt)===day;
+  const keep=w=>!!w.trip, asPacked=w=>({...w,marked:true});
   const took={wear:wearLog.filter(hit),washed:washedLog.filter(hit),worn:{},
     wash:lastWash?lastWash.wears.filter(hit):[],washAt:lastWash?lastWash.at:null};
-  wearLog=wearLog.filter(w=>!hit(w)); washedLog=washedLog.filter(w=>!hit(w));
-  if(took.wash.length) lastWash.wears=lastWash.wears.filter(w=>!hit(w));
+  took.kept=[...took.wear,...took.washed].filter(keep).map(w=>w.itemId+"@"+w.wornAt);
+  wearLog=[...wearLog.filter(w=>!hit(w)),...took.wear.filter(keep).map(asPacked)];
+  washedLog=[...washedLog.filter(w=>!hit(w)),...took.washed.filter(keep).map(asPacked)];
+  // The last wash's record of a kept unit is kept with it, by the unit's own trip —
+  // that record may predate the tag (pre-push review, 2026-12-31).
+  const tripOf=new Map([...took.wear,...took.washed].filter(keep).map(w=>[w.itemId+"@"+w.wornAt,w.trip]));
+  if(took.wash.length) lastWash.wears=[...lastWash.wears.filter(w=>!hit(w)),
+    ...took.wash.filter(w=>tripOf.has(w.itemId+"@"+w.wornAt))
+      .map(w=>({...w,marked:true,trip:tripOf.get(w.itemId+"@"+w.wornAt)}))];
   for(const id of gone) if(Array.isArray(lastWorn[id])){
     took.worn[id]=lastWorn[id].filter(t=>dayISO(t)===day);
     lastWorn[id]=lastWorn[id].filter(t=>dayISO(t)!==day);
@@ -5973,6 +6077,10 @@ function unwearDay(day,ids){
    while that is still the same wash. */
 function rewearDay(took){
   if(!took) return;
+  // The units kept as packed give way to the wears they stood for.
+  const kept=new Set(took.kept||[]), stood=w=>w.marked&&kept.has(w.itemId+"@"+w.wornAt);
+  wearLog=wearLog.filter(w=>!stood(w)); washedLog=washedLog.filter(w=>!stood(w));
+  if(lastWash&&lastWash.at===took.washAt) lastWash.wears=lastWash.wears.filter(w=>!stood(w));
   wearLog.push(...took.wear); washedLog.push(...took.washed);
   for(const [id,ts] of Object.entries(took.worn)){
     const cur=Array.isArray(lastWorn[id])?lastWorn[id]:[];
@@ -7331,7 +7439,7 @@ async function reloadShared(){
 // The calendar's day off is read before the advice is re-checked against the day:
 // read after, an office outfit stayed on screen under "day off" (pre-push gate, 2026-11-26).
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden){ paintDay(); refreshSchedStatus(); refreshReadiness(); checkUpdate(); renderVersion();
-  (async()=>{ try{ await refreshDayOff(); paintDay(); await reloadShared(); }catch(e){} refreshForDay(false); })(); } });
+  (async()=>{ try{ await refreshDayOff(); paintDay(); await reloadShared(); await unpackAndSave(); }catch(e){} refreshForDay(false); })(); } });
 
 /* ───────── the three sheets (2026-08-20) ─────────
    Everything used to live on one scrolling page in an order nobody chose. These
@@ -7702,7 +7810,7 @@ function unwashSteps(){
     }
     // Pruned: only worth restoring while it would still be held — past that, it
     // would have been back by now anyway.
-    const back={itemId:r.itemId,wornAt:r.wornAt,...(r.marked?{marked:true}:{})};
+    const back={itemId:r.itemId,wornAt:r.wornAt,...(r.marked?{marked:true}:{}),...(r.trip?{trip:r.trip}:{})};
     if(r.washedAt!=null){
       if(r.washedAt+laundry.dryHours*3600000>now) out.push(()=>wearLog.push({...back,washedAt:r.washedAt}));
     } else if(r.wornAt+COOLDOWN_DAYS*DAY_MS>now) out.push(()=>wearLog.push(back));
@@ -7739,7 +7847,7 @@ $("washGo").onclick=async()=>{
   const by=washable(), wet=dryingByLoad(), now=Date.now(); let n=0;
   const wash=washMode!=="dry", dry=washMode!=="wash";
   const stamped=[], loads=[];
-  const rec=(w,extra)=>({itemId:w.itemId,wornAt:w.wornAt,...(w.marked?{marked:true}:{}),...extra});
+  const rec=(w,extra)=>({itemId:w.itemId,wornAt:w.wornAt,...(w.marked?{marked:true}:{}),...(w.trip?{trip:w.trip}:{}),...extra});
   for(const l of washPick){
     const before=n;
     if(wash) for(const w of by[l]||[]){ stamped.push(rec(w,{})); w.washedAt=now; if(dry) w.driedAt=now; n++; }
@@ -8717,6 +8825,9 @@ const appReady=(async()=>{
   await mergeNativeWears();
   // Today's outfit log entry from today's record: heals a crash between the two writes.
   await reconcileToday();
+  // Home from a trip: its suitcase into the laundry before the closet is drawn; advice
+  // that named what went in is asked for again once the page is up.
+  const askAgain=await unpackAndSave();
   syncWearBtn();
   // loadToday drew the advice before the record was readable. If today already has
   // one, the pictures should be of what was worn — that is what the card is for.
@@ -8730,6 +8841,7 @@ const appReady=(async()=>{
   // Fire-and-forget, and a no-op unless a home is set and its anchors are missing:
   // ten years of archive is not something to make the first paint wait for.
   refreshClimate();
+  if(askAgain) refreshForDay(false);
   checkUpdate(); renderVersion();   // fire-and-forget: never blocks the UI, silent when the DGX is down
 })();
 </script>

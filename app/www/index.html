@@ -2054,7 +2054,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.75";
+const WEB_BUILD="1.76";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -4315,6 +4315,38 @@ function paintTripNote(){
   } else tn.style.display="none";
 }
 
+/* Home from a trip (user, 2026-12-31: "Laundry isn't added after the trip for what's
+   been packed"; asked, everything packed): the day after it ends, every washable unit
+   that went in the suitcase goes in the laundry, worn or not, less the units its trip
+   wears hold already. Put in as `marked` — in the laundry, not a day it was worn.
+   Once per trip (`unpacked`); a trip ended past the wash window is only marked, as
+   its clothes would be back by now. Returns how many units went in, or -1 if nothing
+   changed. */
+function unpackTrips(now=Date.now()){
+  const today=dayISO(now), from=isoAdd(today,-COOLDOWN_DAYS);
+  let n=-1;
+  for(const t of trips){
+    if(t.unpacked||!t.packed||!t.packed.length||!(t.end<today)) continue;
+    t.unpacked=true; n=Math.max(n,0);
+    if(t.end<from) continue;
+    const at=Math.min(new Date(t.end+"T20:00:00").getTime(),now);
+    for(const p of t.packed){
+      const it=closet.find(i=>i.id===p.id); if(!it||neverWashed(it)) continue;
+      const qty=Math.max(1,Math.min(p.qty||1,it.count));
+      const held=wearLog.filter(w=>w.itemId===it.id&&freeAt(w)>now
+        &&dayISO(w.wornAt)>=t.start&&dayISO(w.wornAt)<=t.end).length;
+      for(let k=held;k<qty;k++){ wearLog.push({itemId:it.id,wornAt:unitAt(it.id,at),marked:true}); n++; }
+    }
+  }
+  return n;
+}
+/* Run at launch and on coming back to the foreground: a trip ends at midnight. */
+async function unpackAndSave(){
+  const n=unpackTrips();
+  if(n<0) return;
+  await saveTrips(); await saveCloset();
+  if(n>0) toast(`Back from your trip — ${n} packed item${n===1?"":"s"} put in the laundry`);
+}
 async function saveTrips(){
   // prune long-past trips — otherwise the phone keeps a record of every place the
   // user has ever been, forever
@@ -7331,7 +7363,7 @@ async function reloadShared(){
 // The calendar's day off is read before the advice is re-checked against the day:
 // read after, an office outfit stayed on screen under "day off" (pre-push gate, 2026-11-26).
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden){ paintDay(); refreshSchedStatus(); refreshReadiness(); checkUpdate(); renderVersion();
-  (async()=>{ try{ await refreshDayOff(); paintDay(); await reloadShared(); }catch(e){} refreshForDay(false); })(); } });
+  (async()=>{ try{ await refreshDayOff(); paintDay(); await reloadShared(); await unpackAndSave(); }catch(e){} refreshForDay(false); })(); } });
 
 /* ───────── the three sheets (2026-08-20) ─────────
    Everything used to live on one scrolling page in an order nobody chose. These
@@ -8717,6 +8749,8 @@ const appReady=(async()=>{
   await mergeNativeWears();
   // Today's outfit log entry from today's record: heals a crash between the two writes.
   await reconcileToday();
+  // Home from a trip: its suitcase into the laundry before the closet is drawn.
+  await unpackAndSave();
   syncWearBtn();
   // loadToday drew the advice before the record was readable. If today already has
   // one, the pictures should be of what was worn — that is what the card is for.

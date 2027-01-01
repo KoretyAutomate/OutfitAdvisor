@@ -9,6 +9,7 @@ Injection posture lives here too — see the note on _TEXT_OK.
 
 import datetime as dt
 import re
+import unicodedata
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -35,8 +36,16 @@ _NO_BRAND = {"", "unknown", "none", "null", "n/a", "na", "unbranded", "generic",
              "no brand", "not visible", "unclear", "unreadable"}
 
 
+# Dashes and curly apostrophes become the ASCII ones the filter keeps (2027-01-01).
+_DASH = re.compile("[\u2010-\u2015\u2212\uff0d]")
+_QUOTE = re.compile("[\u2018\u2019\u02bc]")
+
+
 def _clean(s: str, max_len: int) -> str:
-    return _TEXT_OK.sub("", s)[:max_len].strip()
+    # NFKC first (full-width to plain), and what the filter takes out leaves a space,
+    # not a join: "D/him–T-shirt" and "D/him:T-shirt" keep D/him a word of its own.
+    s = _DASH.sub("-", _QUOTE.sub("'", unicodedata.normalize("NFKC", s)))
+    return re.sub(" {2,}", " ", _TEXT_OK.sub(" ", s))[:max_len].strip()
 
 
 # The eleven slots, plus `accessories` from phones before v1.62 (vocab.LEGACY_CATEGORY).
@@ -559,17 +568,6 @@ class PackingRequest(BaseModel):
         if start and (v - start).days > 30:
             raise ValueError("trip longer than 30 days")
         return v
-
-
-class RuleRequest(BaseModel):
-    """One line of feedback to be turned into a rule the server can check."""
-
-    text: str = Field(..., min_length=2, max_length=200)
-
-    @field_validator("text")
-    @classmethod
-    def _san_text(cls, v: str) -> str:
-        return _clean(v, 200)
 
 
 class TriageRequest(BaseModel):

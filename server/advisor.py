@@ -100,6 +100,8 @@ def _line(i: dict, h: str, day: check.Day) -> str:
     hot = [r for r in roles if layers.overdressed(i, r, day.wd, day.plan, day.peak, day.rules)]
     s = sleeves.sleeve_of(i)
     parts = [h, f"{_fenced(i['label'], 60)}" + (f" ({TYPE_LABEL[i['type']]})" if i.get("type") in TYPE_LABEL else ""),
+             # The maker, when a rule names one, so the model gets it right first go.
+             f"by {_fenced(i['brand'], 40)}" if i.get("brand") and rules.names_a_brand(day.rules) else "",
              "can be: " + "/".join(roles),
              f"{s} sleeves" if s in ("short", "long") else ("sleeveless" if s == "none" else ""),
              "colours: " + ",".join(_fenced(c, 20) for c in i.get("colors") or []),

@@ -2055,7 +2055,7 @@ let UPD_WATCH_TRIES=30, UPD_WATCH_MS=2000;   // after a tap: a minute of watchin
    left "I don't see it and it says it's up to date" undiagnosable (2026-08-19).
    publish_apk.py refuses to publish an APK whose bundled index.html does not
    carry the same string as build.gradle's versionName. */
-const WEB_BUILD="1.76";
+const WEB_BUILD="1.77";
 let APP_VERSION="web";
 (async()=>{ try{ if(Plugins.AppUpdate){ const c=await Plugins.AppUpdate.current();
   APP_VERSION=c.versionName||"?"; } }catch(e){} })();
@@ -4423,6 +4423,7 @@ function closetOwned(){
     type:normType(i.type,i.group),roles:normRoles(i.roles,i.category),colors:i.colors,
     warmth:i.warmth,...itemScale(i),
     formality:i.formality,waterproof:i.waterproof,...(i.sleeve?{sleeve:i.sleeve}:{}),
+    ...(i.brand?{brand:i.brand}:{}),
     availableCount:Math.max(1,i.count||1)}));
 }
 /* One garment as the server expects it, availability aside. */
@@ -4433,6 +4434,9 @@ const itemMeta=i=>({id:i.id,label:i.label,category:i.category,group:i.group,
     // The server's sleeve rule (layers.py) reads this; absent, it falls back to
     // the name and the kind, and an unknown sleeve never triggers the rule.
     ...(i.sleeve?{sleeve:i.sleeve}:{}),
+    // A rule can name a maker (rules.py, 2027-01-01); without it "no D/him tee"
+    // could only find the brand in the garment's name.
+    ...(i.brand?{brand:i.brand}:{}),
     ...(i.pattern?{pattern:i.pattern}:{}),
     // The advisor and its stylist read it for texture (user, 2026-10-18).
     ...(i.fabric?{fabric:i.fabric}:{}),
@@ -6611,6 +6615,22 @@ function minOuterWarmth(t,a){
    and for the same reason: a selector may name any combination of type, group,
    colour and role, and reading only the type let a white coat clear gaps while
    "never wear white" was in force. */
+/* The phone's copy of rules._brand_of: same keys, same whole-word reading, same
+   kana/kanji substring — so the shopping gaps agree with what the server bans. */
+const brandKey=s=>String(s||"").normalize("NFKC").toLowerCase()
+  .replace(/[^0-9a-z\u00c0-\u024f\u3040-\u30fa\u30fc-\u30ff\u4e00-\u9fff]/g,"");
+const sameMaker=(x,y)=>!!x&&(x===y||x+"s"===y||y+"s"===x);
+function madeBy(brand,item){
+  const want=brandKey(brand); if(!want) return false;
+  const own=brandKey(item.brand);
+  if(own) return sameMaker(want,own);
+  const label=String(item.label||"").normalize("NFKC").toLowerCase();
+  if(/[\u3040-\u30ff\u4e00-\u9fff]/.test(want)) return brandKey(label).includes(want);
+  const words=(label.match(/[\u3040-\u30ff\u4e00-\u9fff]+|[0-9a-z\u00c0-\u024f]+/g)||[]).map(brandKey);
+  for(let n=1;n<=6;n++)
+    for(let i=0;i+n<=words.length;i++) if(sameMaker(want,words.slice(i,i+n).join(""))) return true;
+  return false;
+}
 function bannedOutright(item){
   const kind=normType(item.type,item.group);
   const roles=normRoles(item.roles,item.category);
@@ -6622,9 +6642,10 @@ function bannedOutright(item){
     if(a.group&&a.group!==(GROUP_ALIAS[item.group]||item.group)) return false;
     if(a.color&&!colors.includes(String(a.color).toLowerCase())) return false;
     if(a.role&&!roles.includes(a.role)) return false;
+    if(a.brand&&!madeBy(a.brand,item)) return false;
     // An empty selector matches everything, which is not a rule — rules.py drops
     // those before they are stored, so reaching here means at least one field spoke.
-    return !!(a.type||a.group||a.color||a.role);
+    return !!(a.type||a.group||a.color||a.role||a.brand);
   });
 }
 async function clearGapsFilledBy(item){
@@ -6930,7 +6951,16 @@ function accRule(r){
   if(!r||(r.a&&r.b&&r.a.role==="accessories"&&r.b.role==="accessories")) return r;
   return {...r,a:accSide(r.a),...(r.b?{b:accSide(r.b)}:{})};
 }
+/* The inner slot holds underwear and nothing else, so a side that puts a tee or
+   any other non-underwear garment there can never match. "No D/him T-shirt under
+   Joseph's sweaters" was saved that way and never applied (2027-01-01). */
+function sideIsDead(d){
+  if(!d||d.role!=="inner") return false;
+  const under=TYPES.underwear;
+  return !!((d.type&&!under.includes(d.type))||(d.group&&d.group!=="underwear"));
+}
 function ruleIsDead(r){
+  if(r&&(sideIsDead(r.a)||sideIsDead(r.b))) return true;
   if(!r||(r.kind!=="avoid_pair"&&r.kind!=="avoid_same_color")) return false;
   // A pair with only one side has nothing to pair WITH.
   if(!r.b) return true;
@@ -6954,7 +6984,7 @@ async function refreshRule(i){
     const res=await fetchT(30000,state.baseUrl.replace(/\/+$/,"")+"/rule",{
       method:"POST",headers:{"Content-Type":"application/json",
         "X-OA-Client":"app/"+APP_VERSION+"/w"+WEB_BUILD},
-      body:JSON.stringify({text:r.text})});
+      body:JSON.stringify({text:r.text,brands:closetBrands()})});
     if(!res.ok){
       $("rlErr").textContent="Still couldn't turn that into a rule. Try naming the "+
         "two garments, e.g. \"never an undershirt under a white t-shirt\".";
@@ -6995,6 +7025,16 @@ function renderRules(){
 /* One sentence → one enforced rule. "ok" with the rule saved, "vague" when the
    server could not make a checkable rule of it (422), "error" when unreachable.
    Shared by the "Things to avoid" box and the look feedback's "What's off?". */
+/* The makers in the closet, so /rule reads "D/him" as a brand and not a word it
+   has never seen (2027-01-01). Brand names only — nothing else about a garment. */
+function closetBrands(){
+  const seen=new Set(), out=[];
+  for(const i of closet){
+    const b=typeof i.brand==="string"?i.brand.trim().slice(0,40):"";
+    if(b&&!seen.has(b.toLowerCase())){ seen.add(b.toLowerCase()); out.push(b); }
+  }
+  return out.slice(0,80);
+}
 async function ruleFromText(text){
   // The limit belongs to the shared path, so no caller can exceed what the server
   // accepts. Raised by the pre-push reviewer, 2026-10-07.
@@ -7003,7 +7043,7 @@ async function ruleFromText(text){
     const r=await fetchT(30000,state.baseUrl.replace(/\/+$/,"")+"/rule",{
       method:"POST",headers:{"Content-Type":"application/json",
         "X-OA-Client":"app/"+APP_VERSION+"/w"+WEB_BUILD},
-      body:JSON.stringify({text})});
+      body:JSON.stringify({text,brands:closetBrands()})});
     if(r.status===422) return {status:"vague"};
     if(!r.ok) return {status:"error"};
     const rule=await r.json();

@@ -66,6 +66,112 @@ def _norm_color(s: object) -> str:
     return c if c and len(c.split()) <= 2 else ""
 
 
+# A brand is the second free-text field, and it reaches the prompt the same way a
+# colour does, so it gets the same treatment: the characters a maker's name uses and
+# nothing that can close a fence. "No D/him T-shirt under Joseph's sweaters" had no
+# field to go in, so the parse dropped both names and stored "no tee under a
+# sweater" — a rule about every tee and every sweater the wearer owns (user,
+# 2027-01-01: "there will be many individual cases like this in real life").
+_BRAND_OK = re.compile(r"[^a-z0-9\u00c0-\u024f\u3040-\u30ff\u4e00-\u9fff &/+.\-]")
+_CJK = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+# Words for the whole-word reading: runs of letters and digits, split at spaces,
+# punctuation AND where the script changes. A brand is then any run of up to six
+# of them, joined — so "D/himのTシャツ" and "D/him-T-shirt" both hold D/him.
+_RUNS = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]+|[0-9a-z\u00c0-\u024f]+")
+# The same words with their case kept, for telling a name from an ordinary word.
+_RUNS_CASED = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]+|[0-9A-Za-z\u00c0-\u024f]+")
+# Long enough for "United Colors of Benetton"; a name past it is not shortened into
+# a different, broader one — the side carrying it is dropped (clean_descriptor).
+MAX_BRAND = 40
+_NOT_A_NAME = re.compile(r"[`\n\r\t<>{}\[\]\\]")
+
+
+def _norm_brand(s: object) -> str:
+    """A maker's name as a rule stores it, or nothing.
+
+    Apostrophes are not kept, and the s after one is: the closet's own sanitizer
+    turns "Victoria’s Secret" into "Victorias Secret", and only keeping the s
+    leaves the two the same key. "Joseph's" meets "Joseph" through _same_maker.
+    """
+    text = unicodedata.normalize("NFKC", str(s or "")).strip().lower()
+    # A fence-closer or a line break is not in anybody's name: a value carrying one
+    # is dropped whole, not stripped into something that reads like a name.
+    if _NOT_A_NAME.search(text) or len(text) > MAX_BRAND + 4:
+        return ""
+    b = re.sub(r"\s+", " ", _BRAND_OK.sub("", text)).strip()
+    return b if b and len(b) <= MAX_BRAND and len(b.split()) <= 6 else ""
+
+
+def _brand_key(s: str) -> str:
+    """Letters and digits only, so "D/him", "D-him" and "dhim" are one maker,
+    and "Levi's" and "Levis" one key."""
+    # ・ is punctuation, though it sits in the katakana block: ポール・スミス is ポールスミス.
+    return re.sub(r"[^0-9a-z\u00c0-\u024f\u3040-\u30fa\u30fc-\u30ff\u4e00-\u9fff]", "",
+                  unicodedata.normalize("NFKC", s).lower())
+
+
+def _same_maker(x: str, y: str) -> bool:
+    """Two keys for one maker. A trailing s is allowed either way, because the
+    closet's own sanitizer turns "Levi’s" into "Levis" while a rule reads "levi"."""
+    return bool(x) and (x == y or x + "s" == y or y + "s" == x)
+
+
+def _brand_of(desc_brand: str, item: dict) -> bool:
+    """Is this garment made by that brand?
+
+    The item's own brand field first. When it has none, the brand's words standing
+    whole in the garment's name: "Joseph merino crew" is Joseph's, "Josephine wrap
+    top" is not, and "Singapore Airlines tee" is not Gap's. Japanese has no spaces
+    to stand between, so a brand written in kana or kanji is found anywhere in the
+    name — ユニクロのTシャツ is UNIQLO's.
+    """
+    want = _brand_key(desc_brand)
+    if not want:
+        return False
+    own = _brand_key(str(item.get("brand") or ""))
+    if own:
+        return _same_maker(want, own)
+    label = unicodedata.normalize("NFKC", str(item.get("label") or "")).lower()
+    if _CJK.search(want):
+        return want in _brand_key(label)
+    words = [_brand_key(w) for w in _RUNS.findall(label)]
+    # Every run of up to six words, compared by key: "H & M" is H&M's.
+    return any(_same_maker(want, "".join(words[i:i + n]))
+               for n in range(1, 7) for i in range(len(words) - n + 1))
+
+
+def brand_named(brand: str, text: str, as_name: bool = False) -> bool:
+    """Does this sentence name this brand, as a whole word or words?
+
+    as_name: only where it is written as a name — a capital or a script without
+    case — unless the brand holds a symbol or digit ("D/him", "H&M"), which no
+    ordinary word does.
+    """
+    b = _norm_brand(brand)
+    if not b:
+        return False
+    if not as_name:
+        return _brand_of(b, {"label": text})
+    runs = [m.group(0) for m in _RUNS_CASED.finditer(unicodedata.normalize("NFKC", text))]
+    want = _brand_key(b)
+    marked = not b.replace(" ", "").isalpha()
+    return any(_same_maker(want, _brand_key("".join(runs[i:i + n])))
+               and (marked or not all(w.isalpha() and w.islower() for w in runs[i:i + n]))
+               for n in range(1, 7) for i in range(len(runs) - n + 1)) or (
+        bool(_CJK.search(want)) and want in _brand_key(text))
+
+
+def names_a_brand(rules_: list | tuple | None) -> bool:
+    """Does any of these rules name a maker? (The advisor lists makers only then.)"""
+    return any((r.get(k) or {}).get("brand") for r in rules_ or () if isinstance(r, dict) for k in "ab")
+
+
+def rule_has_brand(rule: dict, brand: str) -> bool:
+    """Does either side of this rule carry this brand?"""
+    want = _brand_key(_norm_brand(brand))
+    return any(_same_maker(want, _brand_key((rule.get(k) or {}).get("brand", ""))) for k in "ab")
+
+
 def clean_descriptor(d: object) -> dict | None:
     """One side of a rule: which garments it speaks about.
 
@@ -106,6 +212,13 @@ def clean_descriptor(d: object) -> dict | None:
     c = _norm_color(d.get("color"))
     if c:
         out["color"] = c
+    br = _norm_brand(d.get("brand"))
+    if br:
+        out["brand"] = br
+    elif str(d.get("brand") or "").strip():
+        # A brand that cannot be kept is not dropped, leaving a ban on every garment
+        # of the kind: the side goes, and with it a rule it would have widened.
+        return None
     return out or None
 
 
@@ -129,6 +242,8 @@ def clean_rule(r: object) -> dict | None:
     if kind in ("avoid_pair", "avoid_same_color") and not b:
         return None
     if kind in ("avoid_pair", "avoid_same_color") and dead_pair(a, b):
+        return None
+    if dead_side(a):
         return None
     out = {"kind": kind, "a": a}
     if b:
@@ -168,12 +283,31 @@ def dead_pair(a: dict, b: dict | None) -> str:
     would put back the silent wrongness this exists to remove — the caller retries
     the parse with this reason instead.
     """
-    if not b:
-        return ""
     ra, rb = a.get("role"), (b or {}).get("role")
-    if ra and rb and ra == rb:
+    if b and ra and rb and ra == rb:
         return (f"both sides name the {ra} slot, and one garment cannot be both "
                 f"sides of a pair — put the two garments in DIFFERENT slots")
+    for side in (a, b):
+        if side and (why := dead_side(side)):
+            return why
+    return ""
+
+
+def dead_side(d: dict) -> str:
+    """Why one side can never describe a worn garment, or "" if it can.
+
+    The `inner` slot holds underwear and nothing else — vocab.reconcile strips the
+    role from every other garment. "No D/him T-shirt under Joseph's sweaters" came
+    back as {t_shirt, inner} under {sweater, mid}: the tee under a sweater read as
+    the inner layer, a slot no tee is ever in, so the rule could not fire for any
+    outfit (2027-01-01).
+    """
+    if d.get("role") != "inner":
+        return ""
+    t, g = d.get("type"), d.get("group")
+    if (t and vocab.GROUP_FROM_TYPE.get(t) != "underwear") or (g and g != "underwear"):
+        return ("the inner slot holds only underwear — a t-shirt or shirt worn "
+                "under a sweater is in the base slot")
     return ""
 
 
@@ -271,6 +405,8 @@ def _matches(desc: dict, slot: str, item: dict) -> bool:
     if "type" in desc and _norm(item.get("type")) != desc["type"] and not _named(desc["type"], item):
         return False
     if "group" in desc and vocab.canonical_group(_norm(item.get("group"))) != desc["group"]:
+        return False
+    if "brand" in desc and not _brand_of(desc["brand"], item):
         return False
     return not ("color" in desc and desc["color"] not in _colors(item))
 
@@ -374,6 +510,8 @@ def violations(rules: list[dict], picks: dict, by_item: dict) -> list[dict]:
 def _describe(d: dict) -> str:
     """A rule side in words, for the retry note and for the log."""
     bits = []
+    if d.get("brand"):
+        bits.append(d["brand"])
     if d.get("color"):
         bits.append(d["color"])
     if d.get("type"):

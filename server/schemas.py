@@ -561,31 +561,6 @@ class PackingRequest(BaseModel):
         return v
 
 
-class RuleRequest(BaseModel):
-    """One line of feedback to be turned into a rule the server can check."""
-
-    text: str = Field(..., min_length=2, max_length=200)
-    # The makers in the wearer's closet, so a name the model has never heard of —
-    # "D/him" — is read as the brand it is rather than dropped (2027-01-01).
-    brands: list[str] = Field(default_factory=list, max_length=80)
-
-    @field_validator("text")
-    @classmethod
-    def _san_text(cls, v: str) -> str:
-        return _clean(v, 200)
-
-    @field_validator("brands", mode="before")
-    @classmethod
-    def _san_brands(cls, v):
-        """Filtered, never a 422: a bad entry is dropped, not the whole request."""
-        out: list[str] = []
-        for b in v if isinstance(v, list) else []:
-            c = _clean(b, 40) if isinstance(b, str) else ""
-            if c and c.lower() not in _NO_BRAND and c not in out:
-                out.append(c)
-        return out[:80]
-
-
 class TriageRequest(BaseModel):
     """A calendar entry to judge. Free text, so it is sanitized exactly like closet
     labels before it reaches the prompt (plan amendment 1)."""

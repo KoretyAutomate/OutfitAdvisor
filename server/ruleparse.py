@@ -12,9 +12,32 @@ back in the wearer's own words, and then quietly never fires. That is what this
 module is shaped around, and why the parse has a corrective retry of its own.
 """
 
+from pydantic import BaseModel, Field, field_validator
+
 import rules
 from llm import _chat, _fenced, _parse_json, log
+from schemas import _NO_BRAND, _clean
 from vocab import CATEGORIES, GROUPS, TYPE_LABEL
+
+
+class RuleRequest(BaseModel):
+    """One line of feedback to be turned into a rule the server can check."""
+
+    text: str = Field(..., min_length=2, max_length=200)
+    # Closet makers, so "D/him" is read as a brand, not dropped (2027-01-01).
+    brands: list[str] = Field(default_factory=list, max_length=80)
+
+    @field_validator("text")
+    @classmethod
+    def _san_text(cls, v: str) -> str:
+        return _clean(v, 200)
+
+    @field_validator("brands", mode="before")
+    @classmethod
+    def _san_brands(cls, v):
+        """Filtered, never a 422: a bad entry is dropped, not the whole request."""
+        got = [_clean(b, 40) for b in (v if isinstance(v, list) else []) if isinstance(b, str)]
+        return list(dict.fromkeys(b for b in got if b and b.lower() not in _NO_BRAND))[:80]
 
 
 async def parse_rule(text: str, brands: list[str] | None = None) -> dict | None:

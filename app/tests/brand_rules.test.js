@@ -67,6 +67,25 @@ const SAVED = {kind:"avoid_pair", a:{type:"t_shirt", role:"inner", color:"dark"}
   await w.eval(`refreshRule(userRules.length-1)`);
   check("Fix sends the brands too", bodies[1] && JSON.stringify(bodies[1].brands) === JSON.stringify(["D/him", "Joseph"]), bodies[1]);
 
+  console.log("\n--- 3. every garment is sent with its maker ---------------------------");
+  check("the advice payload carries the brand", w.eval(`itemMeta(closet[0]).brand`) === "D/him");
+  check("a garment with no brand sends none", w.eval(`"brand" in itemMeta(closet[3])`) === false);
+  check("the owned-closet payload carries it too",
+    w.eval(`closetOwned().find(x=>x.id==="b").brand`) === "Joseph");
+
+  console.log("\n--- 4. the phone's own matcher reads the brand --------------------------");
+  w.eval(`userRules.length=0; userRules.push({kind:"avoid_item", a:{type:"sweater", brand:"joseph"}})`);
+  const banned = (it) => w.eval(`bannedOutright(${JSON.stringify(it)})`);
+  check("a Joseph sweater is banned", banned({type:"sweater", group:"tops", brand:"Joseph", label:"Crew"}) === true);
+  check("another maker's sweater is not", banned({type:"sweater", group:"tops", brand:"Northfold", label:"Crew"}) === false);
+  check("Josephine is not Joseph", banned({type:"sweater", group:"tops", label:"Josephine crew"}) === false);
+  check("an unbranded Joseph sweater is found by name", banned({type:"sweater", group:"tops", label:"Joseph merino"}) === true);
+  w.eval(`userRules.length=0; userRules.push({kind:"avoid_item", a:{brand:"ユニクロ"}})`);
+  check("a brand-only ban matches that maker", banned({type:"t_shirt", group:"tops", label:"ユニクロのTシャツ"}) === true);
+  check("and nothing else", banned({type:"t_shirt", group:"tops", label:"無印良品のTシャツ"}) === false);
+  w.eval(`userRules.length=0; userRules.push({kind:"avoid_item", a:{type:"jeans", brand:"levi"}})`);
+  check("Levis and levi are one maker", banned({type:"jeans", group:"bottoms", brand:"Levis", label:"Jeans"}) === true);
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

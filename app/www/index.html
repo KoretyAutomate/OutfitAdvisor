@@ -4423,6 +4423,7 @@ function closetOwned(){
     type:normType(i.type,i.group),roles:normRoles(i.roles,i.category),colors:i.colors,
     warmth:i.warmth,...itemScale(i),
     formality:i.formality,waterproof:i.waterproof,...(i.sleeve?{sleeve:i.sleeve}:{}),
+    ...(i.brand?{brand:i.brand}:{}),
     availableCount:Math.max(1,i.count||1)}));
 }
 /* One garment as the server expects it, availability aside. */
@@ -4433,6 +4434,9 @@ const itemMeta=i=>({id:i.id,label:i.label,category:i.category,group:i.group,
     // The server's sleeve rule (layers.py) reads this; absent, it falls back to
     // the name and the kind, and an unknown sleeve never triggers the rule.
     ...(i.sleeve?{sleeve:i.sleeve}:{}),
+    // A rule can name a maker (rules.py, 2027-01-01); without it "no D/him tee"
+    // could only find the brand in the garment's name.
+    ...(i.brand?{brand:i.brand}:{}),
     ...(i.pattern?{pattern:i.pattern}:{}),
     // The advisor and its stylist read it for texture (user, 2026-10-18).
     ...(i.fabric?{fabric:i.fabric}:{}),
@@ -6611,6 +6615,23 @@ function minOuterWarmth(t,a){
    and for the same reason: a selector may name any combination of type, group,
    colour and role, and reading only the type let a white coat clear gaps while
    "never wear white" was in force. */
+/* The phone's copy of rules._brand_of: same keys, same whole-word reading, same
+   kana/kanji substring — so the shopping gaps agree with what the server bans. */
+const brandKey=s=>String(s||"").normalize("NFKC").toLowerCase()
+  .replace(/[^0-9a-z\u00c0-\u024f\u3040-\u30ff\u4e00-\u9fff]/g,"");
+const sameMaker=(x,y)=>!!x&&(x===y||x+"s"===y||y+"s"===x);
+function madeBy(brand,item){
+  const want=brandKey(brand); if(!want) return false;
+  const own=brandKey(item.brand);
+  if(own) return sameMaker(want,own);
+  const label=String(item.label||"").normalize("NFKC").toLowerCase();
+  if(/[\u3040-\u30ff\u4e00-\u9fff]/.test(want)) return brandKey(label).includes(want);
+  const words=label.replace(/['\u2018\u2019`]s\b/g,"").split(/\s+/).map(brandKey);
+  const size=String(brand).trim().split(/\s+/).length;
+  for(const n of new Set([1,size]))
+    for(let i=0;i+n<=words.length;i++) if(sameMaker(want,words.slice(i,i+n).join(""))) return true;
+  return false;
+}
 function bannedOutright(item){
   const kind=normType(item.type,item.group);
   const roles=normRoles(item.roles,item.category);
@@ -6622,9 +6643,10 @@ function bannedOutright(item){
     if(a.group&&a.group!==(GROUP_ALIAS[item.group]||item.group)) return false;
     if(a.color&&!colors.includes(String(a.color).toLowerCase())) return false;
     if(a.role&&!roles.includes(a.role)) return false;
+    if(a.brand&&!madeBy(a.brand,item)) return false;
     // An empty selector matches everything, which is not a rule — rules.py drops
     // those before they are stored, so reaching here means at least one field spoke.
-    return !!(a.type||a.group||a.color||a.role);
+    return !!(a.type||a.group||a.color||a.role||a.brand);
   });
 }
 async function clearGapsFilledBy(item){

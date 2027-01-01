@@ -73,8 +73,11 @@ def _norm_color(s: object) -> str:
 # sweater" — a rule about every tee and every sweater the wearer owns (user,
 # 2027-01-01: "there will be many individual cases like this in real life").
 _BRAND_OK = re.compile(r"[^a-z0-9\u00c0-\u024f\u3040-\u30ff\u4e00-\u9fff &/+.\-]")
-_POSSESSIVE = re.compile(r"['\u2019]s\b")
-MAX_BRAND = 24
+_POSSESSIVE = re.compile(r"['\u2018\u2019`]s\b")
+_CJK = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+# Long enough for "United Colors of Benetton"; a name past it is not shortened into
+# a different, broader one — the side carrying it is dropped (clean_descriptor).
+MAX_BRAND = 40
 _NOT_A_NAME = re.compile(r"[`\n\r\t<>{}\[\]\\]")
 
 
@@ -83,16 +86,22 @@ def _norm_brand(s: object) -> str:
     text = unicodedata.normalize("NFKC", str(s or "")).strip().lower()
     # A fence-closer or a line break is not in anybody's name: a value carrying one
     # is dropped whole, not stripped into something that reads like a name.
-    if _NOT_A_NAME.search(text):
+    if _NOT_A_NAME.search(text) or len(text) > MAX_BRAND + 4:
         return ""
-    text = _POSSESSIVE.sub("", text)
-    b = re.sub(r"\s+", " ", _BRAND_OK.sub("", text[:MAX_BRAND * 2])).strip()[:MAX_BRAND].strip()
-    return b if b and len(b.split()) <= 3 else ""
+    b = re.sub(r"\s+", " ", _BRAND_OK.sub("", _POSSESSIVE.sub("", text))).strip()
+    return b if b and len(b) <= MAX_BRAND and len(b.split()) <= 6 else ""
 
 
 def _brand_key(s: str) -> str:
     """Letters and digits only, so "D/him", "D-him" and "dhim" are one maker."""
-    return re.sub(r"[^0-9a-z\u00c0-\u024f\u3040-\u30ff\u4e00-\u9fff]", "", s)
+    return re.sub(r"[^0-9a-z\u00c0-\u024f\u3040-\u30ff\u4e00-\u9fff]", "",
+                  unicodedata.normalize("NFKC", s).lower())
+
+
+def _same_maker(x: str, y: str) -> bool:
+    """Two keys for one maker. A trailing s is allowed either way, because the
+    closet's own sanitizer turns "Levi’s" into "Levis" while a rule reads "levi"."""
+    return bool(x) and (x == y or x + "s" == y or y + "s" == x)
 
 
 def _brand_of(desc_brand: str, item: dict) -> bool:
@@ -100,18 +109,22 @@ def _brand_of(desc_brand: str, item: dict) -> bool:
 
     The item's own brand field first. When it has none, the brand's words standing
     whole in the garment's name: "Joseph merino crew" is Joseph's, "Josephine wrap
-    top" is not, and "Singapore Airlines tee" is not Gap's.
+    top" is not, and "Singapore Airlines tee" is not Gap's. Japanese has no spaces
+    to stand between, so a brand written in kana or kanji is found anywhere in the
+    name — ユニクロのTシャツ is UNIQLO's.
     """
     want = _brand_key(desc_brand)
     if not want:
         return False
-    own = _brand_key(_norm_brand(item.get("brand")))
+    own = _brand_key(str(item.get("brand") or ""))
     if own:
-        return own == want
-    words = [_brand_key(w) for w in _POSSESSIVE.sub("", unicodedata.normalize(
-        "NFKC", str(item.get("label") or "")).lower()).split()]
+        return _same_maker(want, own)
+    label = unicodedata.normalize("NFKC", str(item.get("label") or "")).lower()
+    if _CJK.search(want):
+        return want in _brand_key(label)
+    words = [_brand_key(w) for w in _POSSESSIVE.sub("", label).split()]
     size = len(desc_brand.split())
-    return any("".join(words[i:i + n]) == want
+    return any(_same_maker(want, "".join(words[i:i + n]))
                for n in {1, size} for i in range(len(words) - n + 1))
 
 
@@ -124,7 +137,7 @@ def brand_named(brand: str, text: str) -> bool:
 def rule_has_brand(rule: dict, brand: str) -> bool:
     """Does either side of this rule carry this brand?"""
     want = _brand_key(_norm_brand(brand))
-    return any(_brand_key((rule.get(k) or {}).get("brand", "")) == want for k in "ab")
+    return any(_same_maker(want, _brand_key((rule.get(k) or {}).get("brand", ""))) for k in "ab")
 
 
 def clean_descriptor(d: object) -> dict | None:
@@ -170,6 +183,10 @@ def clean_descriptor(d: object) -> dict | None:
     br = _norm_brand(d.get("brand"))
     if br:
         out["brand"] = br
+    elif str(d.get("brand") or "").strip():
+        # A brand that cannot be kept is not dropped, leaving a ban on every garment
+        # of the kind: the side goes, and with it a rule it would have widened.
+        return None
     return out or None
 
 

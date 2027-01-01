@@ -70,7 +70,6 @@ from schemas import (
     ClimateRequest,
     ClosetItem,
     PackingRequest,
-    RuleRequest,
     ShoppingRequest,
     TriageRequest,
     _clean,
@@ -437,7 +436,7 @@ async def shopping(req: ShoppingRequest, x_oa_client: str = Header(default="")):
 
 
 @app.post("/rule")
-async def rule(req: RuleRequest):
+async def rule(req: ruleparse.RuleRequest):
     """Turn one line of feedback into a rule this server can CHECK.
 
     "I got white V-neck inner + white T recommendation. this combination shall be

@@ -131,9 +131,9 @@ def _brand_of(desc_brand: str, item: dict) -> bool:
     if _CJK.search(want):
         return want in _brand_key(label)
     words = [_brand_key(w) for w in _RUNS.findall(label)]
-    size = len(desc_brand.split())
+    # Every run of up to six words, compared by key: "H & M" is H&M's.
     return any(_same_maker(want, "".join(words[i:i + n]))
-               for n in {1, size} for i in range(len(words) - n + 1))
+               for n in range(1, 7) for i in range(len(words) - n + 1))
 
 
 def brand_named(brand: str, text: str) -> bool:

@@ -6627,8 +6627,7 @@ function madeBy(brand,item){
   const label=String(item.label||"").normalize("NFKC").toLowerCase();
   if(/[\u3040-\u30ff\u4e00-\u9fff]/.test(want)) return brandKey(label).includes(want);
   const words=(label.match(/[\u3040-\u30ff\u4e00-\u9fff]+|[^\s\u3040-\u30ff\u4e00-\u9fff]+/g)||[]).map(brandKey);
-  const size=String(brand).trim().split(/\s+/).length;
-  for(const n of new Set([1,size]))
+  for(let n=1;n<=6;n++)
     for(let i=0;i+n<=words.length;i++) if(sameMaker(want,words.slice(i,i+n).join(""))) return true;
   return false;
 }

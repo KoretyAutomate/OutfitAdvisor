@@ -276,3 +276,29 @@ def test_a_latin_brand_next_to_japanese_is_a_word_of_its_own():
     assert rules.violations([r], {"base": "x"}, {"x": tee})
     tee["label"] = "ND/himsのTシャツ"
     assert not rules.violations([r], {"base": "x"}, {"x": tee})
+
+
+def test_a_spaced_spelling_of_a_brand_matches():
+    r = rules.clean_rule({"kind": "avoid_item", "a": {"brand": "H&M"}})
+    tee = {"id": "x", "type": "t_shirt", "category": "base", "label": "H & M cotton tee"}
+    assert rules.violations([r], {"base": "x"}, {"x": tee})
+    assert rules.brand_named("H&M", "no H & M tees")
+
+
+def test_the_shopping_prompt_marks_a_banned_garment(monkeypatch):
+    seen: list[str] = []
+
+    async def chat(messages, **kw):
+        seen.append(messages[0]["content"])
+        return '{"suggestions":[],"verdict":"v"}'
+    monkeypatch.setattr(shopping, "_chat", chat)
+    closet = [{"id": "s1", "label": "grey merino sweater", "type": "sweater", "group": "tops",
+               "category": "mid", "brand": "Joseph"},
+              {"id": "s2", "label": "navy crew", "type": "sweater", "group": "tops",
+               "category": "mid", "brand": "Northfold"}]
+    ban = [{"kind": "avoid_item", "a": {"type": "sweater", "brand": "joseph"}}]
+    asyncio.run(shopping.shopping_list(closet, [{"slot": "mid", "n": 8, "loC": 2, "hiC": 9}],
+                                       ban, {"tempOffset": 0}))
+    lines = {ln.split(" — ")[0]: ln for ln in seen[0].splitlines() if " — " in ln}
+    assert "BANNED" in lines["grey merino sweater"] and "Joseph" in lines["grey merino sweater"]
+    assert "BANNED" not in lines["navy crew"]

@@ -34,9 +34,14 @@ async def shopping_list(closet: list[dict], gaps: list[dict], rules_: list[dict]
     """
     if not gaps and not closet:
         return None
+    # A garment their own rule bans is listed as banned, not as owned: the reply is
+    # checked against _wearable, so the prompt has to say the same (2027-01-01).
+    usable = {i.get("id") for i in _wearable(closet, rules_, "")}
     have = "\n".join(
         f"{_fenced(i.get('label'), 40)} — {i.get('type') or i.get('group') or '?'}"
+        f"{', by ' + _fenced(i['brand'], 40) if i.get('brand') else ''}"
         f", warmth {i.get('warmth', 3)}"
+        f"{'' if i.get('id') in usable else ' — BANNED by their rules, does not count as owned'}"
         for i in closet[:60]
     ) or "(nothing registered)"
     gap_lines = "\n".join(
@@ -225,8 +230,9 @@ def _wearable(closet: list[dict], rules_: list[dict], slot: str) -> list[dict]:
     shirt banned only as the base still counts as owned for the mid slot
     (pre-push gate, 2027-01-01)."""
     bans = [r for r in rules_ if r.get("kind") == "avoid_item"]
+    # No slot: banned in the slot the garment is filed under.
     return [i for i in closet if not bans or not violations(
-        bans, {slot: i.get("id")}, {i.get("id"): i})]
+        bans, {slot or str(i.get("category") or ""): i.get("id")}, {i.get("id"): i})]
 
 
 def _already_owned(what: str, closet: list[dict]) -> bool:

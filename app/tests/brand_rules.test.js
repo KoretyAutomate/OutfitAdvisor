@@ -92,6 +92,10 @@ const SAVED = {kind:"avoid_pair", a:{type:"t_shirt", role:"inner", color:"dark"}
   w.eval(`userRules.length=0; userRules.push({kind:"avoid_item", a:{brand:"h&m"}})`);
   check("a spaced spelling of a brand is found", banned({type:"t_shirt", group:"tops", label:"H & M cotton tee"}) === true);
 
+  w.eval(`userRules.length=0; userRules.push({kind:"avoid_item", a:{brand:"d/him"}})`);
+  check("a brand joined by punctuation is found", banned({type:"t_shirt", group:"tops", label:"D/him-T-shirt"}) === true);
+  check("but not inside another word", banned({type:"t_shirt", group:"tops", label:"ND/him-tee"}) === false);
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

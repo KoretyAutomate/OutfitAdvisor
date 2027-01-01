@@ -302,3 +302,27 @@ def test_the_shopping_prompt_marks_a_banned_garment(monkeypatch):
     lines = {ln.split(" — ")[0]: ln for ln in seen[0].splitlines() if " — " in ln}
     assert "BANNED" in lines["grey merino sweater"] and "Joseph" in lines["grey merino sweater"]
     assert "BANNED" not in lines["navy crew"]
+
+
+def test_a_brand_joined_to_the_garment_by_punctuation_matches():
+    r = rules.clean_rule({"kind": "avoid_item", "a": {"brand": "D/him"}})
+    for label, hit in (("D/him-T-shirt", True), ("(D/him) tee", True), ("ND/him-tee", False)):
+        tee = {"id": "x", "type": "t_shirt", "category": "base", "label": label}
+        assert bool(rules.violations([r], {"base": "x"}, {"x": tee})) is hit, label
+
+
+def test_the_advisor_names_the_maker_when_a_rule_does():
+    import advisor
+    from types import SimpleNamespace
+    calls = []
+    monkey = SimpleNamespace(rules=[RULE], wd=None, plan=0, peak=0, w={})
+    item = {"id": "t1", "label": "Crew tee", "category": "base", "roles": ["base"],
+            "type": "t_shirt", "brand": "D/him", "colors": ["black"]}
+    import layers
+    real = layers.overdressed
+    layers.overdressed = lambda *a, **k: calls.append(1) or False
+    try:
+        assert "by D/him" in advisor._line(item, "A", monkey)
+        assert "by D/him" not in advisor._line(item, "A", SimpleNamespace(**{**vars(monkey), "rules": []}))
+    finally:
+        layers.overdressed = real

@@ -74,9 +74,10 @@ def _norm_color(s: object) -> str:
 # 2027-01-01: "there will be many individual cases like this in real life").
 _BRAND_OK = re.compile(r"[^a-z0-9\u00c0-\u024f\u3040-\u30ff\u4e00-\u9fff &/+.\-]")
 _CJK = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
-# Words for the whole-word reading: split on spaces AND where the script changes, so
-# "D/himのTシャツ" has D/him in it as a word of its own.
-_RUNS = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]+|[^\s\u3040-\u30ff\u4e00-\u9fff]+")
+# Words for the whole-word reading: runs of letters and digits, split at spaces,
+# punctuation AND where the script changes. A brand is then any run of up to six
+# of them, joined — so "D/himのTシャツ" and "D/him-T-shirt" both hold D/him.
+_RUNS = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]+|[0-9a-z\u00c0-\u024f]+")
 # Long enough for "United Colors of Benetton"; a name past it is not shortened into
 # a different, broader one — the side carrying it is dropped (clean_descriptor).
 MAX_BRAND = 40
@@ -140,6 +141,11 @@ def brand_named(brand: str, text: str) -> bool:
     """Does this sentence name this brand, as a whole word or words?"""
     b = _norm_brand(brand)
     return bool(b) and _brand_of(b, {"label": text})
+
+
+def names_a_brand(rules_: object) -> bool:
+    """Does any of these rules name a maker? (The advisor lists makers only then.)"""
+    return any((r.get(k) or {}).get("brand") for r in rules_ or () if isinstance(r, dict) for k in "ab")
 
 
 def rule_has_brand(rule: dict, brand: str) -> bool:

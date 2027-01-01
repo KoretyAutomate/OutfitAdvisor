@@ -74,6 +74,9 @@ def _norm_color(s: object) -> str:
 # 2027-01-01: "there will be many individual cases like this in real life").
 _BRAND_OK = re.compile(r"[^a-z0-9\u00c0-\u024f\u3040-\u30ff\u4e00-\u9fff &/+.\-]")
 _CJK = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+# Words for the whole-word reading: split on spaces AND where the script changes, so
+# "D/himのTシャツ" has D/him in it as a word of its own.
+_RUNS = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]+|[^\s\u3040-\u30ff\u4e00-\u9fff]+")
 # Long enough for "United Colors of Benetton"; a name past it is not shortened into
 # a different, broader one — the side carrying it is dropped (clean_descriptor).
 MAX_BRAND = 40
@@ -127,7 +130,7 @@ def _brand_of(desc_brand: str, item: dict) -> bool:
     label = unicodedata.normalize("NFKC", str(item.get("label") or "")).lower()
     if _CJK.search(want):
         return want in _brand_key(label)
-    words = [_brand_key(w) for w in label.split()]
+    words = [_brand_key(w) for w in _RUNS.findall(label)]
     size = len(desc_brand.split())
     return any(_same_maker(want, "".join(words[i:i + n]))
                for n in {1, size} for i in range(len(words) - n + 1))

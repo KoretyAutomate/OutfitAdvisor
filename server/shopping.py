@@ -9,7 +9,7 @@ evidence and on a different cadence.
 import re
 
 from llm import _chat, _fenced, _parse_json, _trim_words
-from rules import prompt_block, violations
+from rules import brand_named, prompt_block, violations
 from vocab import CATEGORIES, TYPE_LABEL, TYPES
 
 async def shopping_list(closet: list[dict], gaps: list[dict], rules_: list[dict],
@@ -104,7 +104,7 @@ async def shopping_list(closet: list[dict], gaps: list[dict], rules_: list[dict]
         legs = "legs" in evidenced and (slot == "bottoms" or (slot == "base" and _one_piece(what)))
         if slot not in evidenced and not legs:
             continue
-        if _already_owned(what, _wearable(closet, rules_)) or _is_banned(what, slot, rules_):
+        if _already_owned(what, _wearable(closet, rules_, slot)) or _is_banned(what, slot, rules_):
             continue
         pri = sug.get("priority")
         clean.append({
@@ -219,13 +219,14 @@ def _one_piece(what: str) -> bool:
     return bool(words) and words[-1] in _ONE_PIECE_HEADS
 
 
-def _wearable(closet: list[dict], rules_: list[dict]) -> list[dict]:
-    """What they own minus what a rule of theirs bans outright. Owning a Joseph
-    sweater they have banned is no reason to refuse "a grey merino sweater"
+def _wearable(closet: list[dict], rules_: list[dict], slot: str) -> list[dict]:
+    """What they own minus what a rule of theirs bans in this slot. Owning a Joseph
+    sweater they have banned is no reason to refuse "a grey merino sweater"; a
+    shirt banned only as the base still counts as owned for the mid slot
     (pre-push gate, 2027-01-01)."""
     bans = [r for r in rules_ if r.get("kind") == "avoid_item"]
     return [i for i in closet if not bans or not violations(
-        bans, {str(i.get("category") or ""): i.get("id")}, {i.get("id"): i})]
+        bans, {slot: i.get("id")}, {i.get("id"): i})]
 
 
 def _already_owned(what: str, closet: list[dict]) -> bool:
@@ -271,8 +272,9 @@ def _is_banned(what: str, slot: str, rules_: list[dict]) -> bool:
             continue
         side = r.get("a") or {}
         # A ban on one maker's garments is not a ban on the garment: "no Joseph
-        # sweaters" leaves every other sweater fine to buy (2027-01-01).
-        if side.get("brand"):
+        # sweaters" leaves every other sweater fine to buy, and refuses only a
+        # suggestion that names Joseph (2027-01-01).
+        if side.get("brand") and not brand_named(side["brand"], what):
             continue
         # CONJUNCTIVE, like rules.clean_descriptor: every field the selector names
         # must match. Unioning the type's aliases with the group's made them an OR,
@@ -292,6 +294,7 @@ def _is_banned(what: str, slot: str, rules_: list[dict]) -> bool:
         if side.get("color"):
             named = True
             matched = matched and _words(side["color"]) <= want
+        named = named or bool(side.get("brand"))
         if named and matched:
             return True
     return False

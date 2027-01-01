@@ -234,8 +234,8 @@ def test_owning_a_banned_garment_does_not_block_buying_an_allowed_one():
                "category": "mid", "brand": "Joseph"}]
     ban = [{"kind": "avoid_item", "a": {"type": "sweater", "brand": "joseph"}}]
     assert shopping._already_owned("grey merino sweater", closet)
-    assert not shopping._already_owned("grey merino sweater", shopping._wearable(closet, ban))
-    assert shopping._wearable(closet, []) == closet
+    assert not shopping._already_owned("grey merino sweater", shopping._wearable(closet, ban, "mid"))
+    assert shopping._wearable(closet, [], "mid") == closet
 
 
 def test_the_shopping_list_suggests_a_replacement_for_a_banned_maker(monkeypatch):
@@ -251,3 +251,28 @@ def test_the_shopping_list_suggests_a_replacement_for_a_banned_maker(monkeypatch
     assert [s["what"] for s in out["suggestions"]] == ["grey merino sweater"]
     out = asyncio.run(shopping.shopping_list(closet, gaps, [], {"tempOffset": 0}))
     assert not out or not out["suggestions"]
+
+
+def test_a_suggestion_that_names_the_banned_maker_is_refused():
+    ban = [{"kind": "avoid_item", "a": {"type": "sweater", "brand": "joseph"}}]
+    assert shopping._is_banned("Joseph merino sweater", "mid", ban)
+    assert not shopping._is_banned("Joseph merino scarf", "neck", ban)   # not a sweater
+    assert shopping._is_banned("Joseph scarf", "neck",
+                               [{"kind": "avoid_item", "a": {"brand": "joseph"}}])
+
+
+def test_a_slot_ban_leaves_the_garment_owned_for_other_slots():
+    shirt = {"id": "h1", "label": "white oxford shirt", "type": "shirt", "group": "tops",
+             "category": "base", "roles": ["base", "mid"]}
+    ban = [{"kind": "avoid_item", "a": {"type": "shirt", "role": "base"}}]
+    assert shopping._wearable([shirt], ban, "mid") == [shirt]
+    assert shopping._wearable([shirt], ban, "base") == []
+
+
+def test_a_latin_brand_next_to_japanese_is_a_word_of_its_own():
+    assert rules.brand_named("D/him", "D/himのTシャツを着ない")
+    tee = {"id": "x", "type": "t_shirt", "category": "base", "label": "D/himのTシャツ"}
+    r = rules.clean_rule({"kind": "avoid_item", "a": {"brand": "D/him"}})
+    assert rules.violations([r], {"base": "x"}, {"x": tee})
+    tee["label"] = "ND/himsのTシャツ"
+    assert not rules.violations([r], {"base": "x"}, {"x": tee})

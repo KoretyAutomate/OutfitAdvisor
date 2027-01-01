@@ -261,6 +261,10 @@ def _is_banned(what: str, slot: str, rules_: list[dict]) -> bool:
         if r.get("kind") != "avoid_item":
             continue
         side = r.get("a") or {}
+        # A ban on one maker's garments is not a ban on the garment: "no Joseph
+        # sweaters" leaves every other sweater fine to buy (2027-01-01).
+        if side.get("brand"):
+            continue
         # CONJUNCTIVE, like rules.clean_descriptor: every field the selector names
         # must match. Unioning the type's aliases with the group's made them an OR,
         # so a rule for type=coat AND group=outerwear also refused a puffer — the

@@ -458,7 +458,7 @@ async def rule(req: RuleRequest):
     wears.
     """
     t0 = time.monotonic()
-    parsed = await ruleparse.parse_rule(req.text)
+    parsed = await ruleparse.parse_rule(req.text, req.brands)
     dt = round(time.monotonic() - t0, 2)
     if not parsed:
         log.info("rule not understood %.2fs", dt)

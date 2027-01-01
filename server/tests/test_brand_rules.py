@@ -346,3 +346,10 @@ def test_a_middle_dot_brand_matches_through_the_schema():
         r = rules.clean_rule({"kind": "avoid_item", "a": {"brand": rule_brand}})
         for item in (_served("Tシャツ", "ポール・スミス"), _served("ポール・スミスのTシャツ")):
             assert rules.violations([r], {"base": item["id"]}, {item["id"]: item}), (rule_brand, item)
+
+
+def test_full_width_separators_stay_word_boundaries_through_the_schema():
+    r = rules.clean_rule({"kind": "avoid_item", "a": {"brand": "D/him"}})
+    for label in ("D/him（T-shirt）", "D/him　tee"):
+        tee = _served(label)
+        assert rules.violations([r], {"base": tee["id"]}, {tee["id"]: tee}), label

@@ -9,6 +9,7 @@ Injection posture lives here too — see the note on _TEXT_OK.
 
 import datetime as dt
 import re
+import unicodedata
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -37,11 +38,12 @@ _NO_BRAND = {"", "unknown", "none", "null", "n/a", "na", "unbranded", "generic",
 
 # Separators the filter would otherwise delete, joining the words either side:
 # "D/him–T-shirt" became "D/himT-shirt" and hid the maker from a rule (2027-01-01).
+# NFKC first, so a full-width space or bracket is the ordinary one the filter keeps.
 _DASH = re.compile("[\u2010-\u2015\u2212\uff0d]")
 
 
 def _clean(s: str, max_len: int) -> str:
-    return _TEXT_OK.sub("", _DASH.sub("-", s))[:max_len].strip()
+    return _TEXT_OK.sub("", _DASH.sub("-", unicodedata.normalize("NFKC", s)))[:max_len].strip()
 
 
 # The eleven slots, plus `accessories` from phones before v1.62 (vocab.LEGACY_CATEGORY).

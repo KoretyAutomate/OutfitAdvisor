@@ -103,7 +103,8 @@ def _norm_brand(s: object) -> str:
 def _brand_key(s: str) -> str:
     """Letters and digits only, so "D/him", "D-him" and "dhim" are one maker,
     and "Levi's" and "Levis" one key."""
-    return re.sub(r"[^0-9a-z\u00c0-\u024f\u3040-\u30ff\u4e00-\u9fff]", "",
+    # ・ is punctuation, though it sits in the katakana block: ポール・スミス is ポールスミス.
+    return re.sub(r"[^0-9a-z\u00c0-\u024f\u3040-\u30fa\u30fc-\u30ff\u4e00-\u9fff]", "",
                   unicodedata.normalize("NFKC", s).lower())
 
 
@@ -143,7 +144,7 @@ def brand_named(brand: str, text: str) -> bool:
     return bool(b) and _brand_of(b, {"label": text})
 
 
-def names_a_brand(rules_: object) -> bool:
+def names_a_brand(rules_: list | tuple | None) -> bool:
     """Does any of these rules name a maker? (The advisor lists makers only then.)"""
     return any((r.get(k) or {}).get("brand") for r in rules_ or () if isinstance(r, dict) for k in "ab")
 

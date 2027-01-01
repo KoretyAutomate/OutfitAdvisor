@@ -35,8 +35,13 @@ _NO_BRAND = {"", "unknown", "none", "null", "n/a", "na", "unbranded", "generic",
              "no brand", "not visible", "unclear", "unreadable"}
 
 
+# Separators the filter would otherwise delete, joining the words either side:
+# "D/him–T-shirt" became "D/himT-shirt" and hid the maker from a rule (2027-01-01).
+_DASH = re.compile("[\u2010-\u2015\u2212\uff0d]")
+
+
 def _clean(s: str, max_len: int) -> str:
-    return _TEXT_OK.sub("", s)[:max_len].strip()
+    return _TEXT_OK.sub("", _DASH.sub("-", s))[:max_len].strip()
 
 
 # The eleven slots, plus `accessories` from phones before v1.62 (vocab.LEGACY_CATEGORY).

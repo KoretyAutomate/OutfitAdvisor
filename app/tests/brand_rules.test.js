@@ -96,6 +96,9 @@ const SAVED = {kind:"avoid_pair", a:{type:"t_shirt", role:"inner", color:"dark"}
   check("a brand joined by punctuation is found", banned({type:"t_shirt", group:"tops", label:"D/him-T-shirt"}) === true);
   check("but not inside another word", banned({type:"t_shirt", group:"tops", label:"ND/him-tee"}) === false);
 
+  w.eval(`userRules.length=0; userRules.push({kind:"avoid_item", a:{brand:"ポールスミス"}})`);
+  check("a middle dot in the closet's brand is punctuation", banned({type:"t_shirt", group:"tops", brand:"ポール・スミス", label:"Tee"}) === true);
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

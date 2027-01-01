@@ -6618,7 +6618,7 @@ function minOuterWarmth(t,a){
 /* The phone's copy of rules._brand_of: same keys, same whole-word reading, same
    kana/kanji substring — so the shopping gaps agree with what the server bans. */
 const brandKey=s=>String(s||"").normalize("NFKC").toLowerCase()
-  .replace(/[^0-9a-z\u00c0-\u024f\u3040-\u30ff\u4e00-\u9fff]/g,"");
+  .replace(/[^0-9a-z\u00c0-\u024f\u3040-\u30fa\u30fc-\u30ff\u4e00-\u9fff]/g,"");
 const sameMaker=(x,y)=>!!x&&(x===y||x+"s"===y||y+"s"===x);
 function madeBy(brand,item){
   const want=brandKey(brand); if(!want) return false;

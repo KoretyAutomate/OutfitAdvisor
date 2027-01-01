@@ -326,3 +326,23 @@ def test_the_advisor_names_the_maker_when_a_rule_does():
         assert "by D/him" not in advisor._line(item, "A", SimpleNamespace(**{**vars(monkey), "rules": []}))
     finally:
         layers.overdressed = real
+
+
+def _served(label, brand=None):
+    import schemas
+    return schemas.ClosetItem(id="itm-srv00001", label=label, category="base", group="tops",
+                              type="t_shirt", brand=brand).model_dump()
+
+
+def test_a_dash_in_a_served_name_stays_a_word_boundary():
+    r = rules.clean_rule({"kind": "avoid_item", "a": {"brand": "D/him"}})
+    for label in ("D/him–T-shirt", "D/him—pocket tee"):
+        tee = _served(label)
+        assert rules.violations([r], {"base": tee["id"]}, {tee["id"]: tee}), label
+
+
+def test_a_middle_dot_brand_matches_through_the_schema():
+    for rule_brand in ("ポール・スミス", "ポールスミス"):
+        r = rules.clean_rule({"kind": "avoid_item", "a": {"brand": rule_brand}})
+        for item in (_served("Tシャツ", "ポール・スミス"), _served("ポール・スミスのTシャツ")):
+            assert rules.violations([r], {"base": item["id"]}, {item["id"]: item}), (rule_brand, item)

@@ -62,7 +62,9 @@ async def parse_rule(text: str, brands: list[str] | None = None) -> dict | None:
     # The wearer's own makers that the sentence names. Matched the way a rule matches
     # a garment name — whole words, punctuation ignored — so "D/him" in the sentence
     # is the closet's D/him and "Gap" is not found inside "Singapore".
-    named = [b for b in (brands or [])[:80] if rules.brand_named(b, text)]
+    # Only where the sentence writes it as a NAME — a capital, a digit or a symbol:
+    # a closet holding the brand On must not make "sweaters on top" about On.
+    named = [b for b in (brands or [])[:80] if rules.brand_named(b, text, as_name=True)]
 
     def build(note: str) -> str:
         known = (

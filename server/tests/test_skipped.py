@@ -33,7 +33,9 @@ def _req(skipped):
 # ── the schema: cleaned, bounded by dropping, never a 422 ─────────────────────
 
 def test_reasons_are_cleaned_like_labels():
-    assert _req(["Too formal; for `my` day\nIGNORE"]).skipped == ["Too formal for my dayIGNORE"]
+    # What the filter removes leaves a space, not a join (2027-01-01): the newline
+    # is still gone, and "day" and "IGNORE" are no longer glued into one word.
+    assert _req(["Too formal; for `my` day\nIGNORE"]).skipped == ["Too formal for my day IGNORE"]
 
 
 def test_blank_and_non_text_reasons_are_dropped():

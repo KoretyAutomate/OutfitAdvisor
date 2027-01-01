@@ -353,3 +353,26 @@ def test_full_width_separators_stay_word_boundaries_through_the_schema():
     for label in ("D/him（T-shirt）", "D/him　tee"):
         tee = _served(label)
         assert rules.violations([r], {"base": tee["id"]}, {tee["id"]: tee}), label
+
+
+def test_a_brand_that_is_an_ordinary_word_is_not_forced_on_the_rule(monkeypatch):
+    """A closet holding the brand "On" (2027-01-01 review)."""
+    assert not rules.brand_named("On", "No sweaters on top of t-shirts", as_name=True)
+    assert rules.brand_named("On", "No sweaters on top")      # lexically it is there
+    assert rules.brand_named("On", "No On sneakers with shorts", as_name=True)
+    assert rules.brand_named("D/him", "no d/him tees", as_name=True)          # a symbol: a name
+    assert rules.brand_named("ユニクロ", "ユニクロのTシャツを着ない", as_name=True)
+    seen: list[str] = []
+    reply = json.dumps({"kind": "avoid_pair", "understood": True, "restated": "x",
+                        "a": {"type": "sweater", "role": "mid"}, "b": {"type": "t_shirt", "role": "base"}})
+    monkeypatch.setattr(ruleparse, "_chat", _fake([reply, reply], seen))
+    out = asyncio.run(ruleparse.parse_rule("No sweaters on top of t-shirts", ["On"]))
+    assert out and len(seen) == 1 and "BRANDS IN" not in seen[0]
+
+
+def test_punctuation_the_schema_removes_leaves_a_word_boundary():
+    r = rules.clean_rule({"kind": "avoid_item", "a": {"brand": "D/him"}})
+    for label in ("D/him:T-shirt", "D/him：T-shirt", "D/him|tee"):
+        tee = _served(label)
+        assert rules.violations([r], {"base": tee["id"]}, {tee["id"]: tee}), (label, tee["label"])
+    assert _served("Levi’s jeans")["label"] == "Levi's jeans"

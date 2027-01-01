@@ -36,14 +36,16 @@ _NO_BRAND = {"", "unknown", "none", "null", "n/a", "na", "unbranded", "generic",
              "no brand", "not visible", "unclear", "unreadable"}
 
 
-# Separators the filter would otherwise delete, joining the words either side:
-# "D/him–T-shirt" became "D/himT-shirt" and hid the maker from a rule (2027-01-01).
-# NFKC first, so a full-width space or bracket is the ordinary one the filter keeps.
+# Dashes and curly apostrophes become the ASCII ones the filter keeps (2027-01-01).
 _DASH = re.compile("[\u2010-\u2015\u2212\uff0d]")
+_QUOTE = re.compile("[\u2018\u2019\u02bc]")
 
 
 def _clean(s: str, max_len: int) -> str:
-    return _TEXT_OK.sub("", _DASH.sub("-", unicodedata.normalize("NFKC", s)))[:max_len].strip()
+    # NFKC first (full-width to plain), and what the filter takes out leaves a space,
+    # not a join: "D/him–T-shirt" and "D/him:T-shirt" keep D/him a word of its own.
+    s = _DASH.sub("-", _QUOTE.sub("'", unicodedata.normalize("NFKC", s)))
+    return re.sub(" {2,}", " ", _TEXT_OK.sub(" ", s))[:max_len].strip()
 
 
 # The eleven slots, plus `accessories` from phones before v1.62 (vocab.LEGACY_CATEGORY).

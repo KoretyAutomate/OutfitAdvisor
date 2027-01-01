@@ -362,6 +362,10 @@ def test_a_brand_that_is_an_ordinary_word_is_not_forced_on_the_rule(monkeypatch)
     assert rules.brand_named("On", "No On sneakers with shorts", as_name=True)
     assert rules.brand_named("D/him", "no d/him tees", as_name=True)          # a symbol: a name
     assert rules.brand_named("ユニクロ", "ユニクロのTシャツを着ない", as_name=True)
+    for text in ("D/himのTシャツを着ない", "No D/him-T-shirt under Joseph sweaters", "no d/him tee"):
+        assert rules.brand_named("D/him", text, as_name=True), text
+    assert rules.brand_named("Joseph", "No D/him-T-shirt under Joseph sweaters", as_name=True)
+    assert not rules.brand_named("Joseph", "no tee under joseph sweaters", as_name=True)
     seen: list[str] = []
     reply = json.dumps({"kind": "avoid_pair", "understood": True, "restated": "x",
                         "a": {"type": "sweater", "role": "mid"}, "b": {"type": "t_shirt", "role": "base"}})
@@ -376,3 +380,14 @@ def test_punctuation_the_schema_removes_leaves_a_word_boundary():
         tee = _served(label)
         assert rules.violations([r], {"base": tee["id"]}, {tee["id"]: tee}), (label, tee["label"])
     assert _served("Levi’s jeans")["label"] == "Levi's jeans"
+
+
+def test_a_japanese_sentence_gets_the_brand_hint_and_the_retry(monkeypatch):
+    seen: list[str] = []
+    lost = json.dumps({"kind": "avoid_item", "understood": True, "restated": "x",
+                       "a": {"type": "t_shirt"}})
+    kept = json.dumps({"kind": "avoid_item", "understood": True, "restated": "y",
+                       "a": {"type": "t_shirt", "brand": "D/him"}})
+    monkeypatch.setattr(ruleparse, "_chat", _fake([lost, kept], seen))
+    out = asyncio.run(ruleparse.parse_rule("D/himのTシャツを着ない", ["D/him"]))
+    assert out["a"]["brand"] == "d/him" and len(seen) == 2 and "D/him" in seen[0]

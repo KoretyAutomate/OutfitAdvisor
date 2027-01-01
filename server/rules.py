@@ -78,8 +78,8 @@ _CJK = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
 # punctuation AND where the script changes. A brand is then any run of up to six
 # of them, joined — so "D/himのTシャツ" and "D/him-T-shirt" both hold D/him.
 _RUNS = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]+|[0-9a-z\u00c0-\u024f]+")
-# Whitespace-separated words as typed, for telling a name from an ordinary word.
-_RUNS_CASED = re.compile(r"\S+")
+# The same words with their case kept, for telling a name from an ordinary word.
+_RUNS_CASED = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]+|[0-9A-Za-z\u00c0-\u024f]+")
 # Long enough for "United Colors of Benetton"; a name past it is not shortened into
 # a different, broader one — the side carrying it is dropped (clean_descriptor).
 MAX_BRAND = 40
@@ -143,7 +143,9 @@ def _brand_of(desc_brand: str, item: dict) -> bool:
 def brand_named(brand: str, text: str, as_name: bool = False) -> bool:
     """Does this sentence name this brand, as a whole word or words?
 
-    as_name: only where it is written as a name, not all lower-case letters.
+    as_name: only where it is written as a name — a capital or a script without
+    case — unless the brand holds a symbol or digit ("D/him", "H&M"), which no
+    ordinary word does.
     """
     b = _norm_brand(brand)
     if not b:
@@ -152,8 +154,9 @@ def brand_named(brand: str, text: str, as_name: bool = False) -> bool:
         return _brand_of(b, {"label": text})
     runs = [m.group(0) for m in _RUNS_CASED.finditer(unicodedata.normalize("NFKC", text))]
     want = _brand_key(b)
+    marked = not b.replace(" ", "").isalpha()
     return any(_same_maker(want, _brand_key("".join(runs[i:i + n])))
-               and not all(w.isalpha() and w.islower() for w in runs[i:i + n])
+               and (marked or not all(w.isalpha() and w.islower() for w in runs[i:i + n]))
                for n in range(1, 7) for i in range(len(runs) - n + 1)) or (
         bool(_CJK.search(want)) and want in _brand_key(text))
 

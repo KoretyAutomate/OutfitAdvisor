@@ -73,7 +73,6 @@ def _norm_color(s: object) -> str:
 # sweater" — a rule about every tee and every sweater the wearer owns (user,
 # 2027-01-01: "there will be many individual cases like this in real life").
 _BRAND_OK = re.compile(r"[^a-z0-9\u00c0-\u024f\u3040-\u30ff\u4e00-\u9fff &/+.\-]")
-_POSSESSIVE = re.compile(r"['\u2018\u2019`]s\b")
 _CJK = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
 # Long enough for "United Colors of Benetton"; a name past it is not shortened into
 # a different, broader one — the side carrying it is dropped (clean_descriptor).
@@ -82,18 +81,24 @@ _NOT_A_NAME = re.compile(r"[`\n\r\t<>{}\[\]\\]")
 
 
 def _norm_brand(s: object) -> str:
-    """A maker's name as a rule stores it, or nothing. "Joseph's" is Joseph."""
+    """A maker's name as a rule stores it, or nothing.
+
+    Apostrophes are not kept, and the s after one is: the closet's own sanitizer
+    turns "Victoria’s Secret" into "Victorias Secret", and only keeping the s
+    leaves the two the same key. "Joseph's" meets "Joseph" through _same_maker.
+    """
     text = unicodedata.normalize("NFKC", str(s or "")).strip().lower()
     # A fence-closer or a line break is not in anybody's name: a value carrying one
     # is dropped whole, not stripped into something that reads like a name.
     if _NOT_A_NAME.search(text) or len(text) > MAX_BRAND + 4:
         return ""
-    b = re.sub(r"\s+", " ", _BRAND_OK.sub("", _POSSESSIVE.sub("", text))).strip()
+    b = re.sub(r"\s+", " ", _BRAND_OK.sub("", text)).strip()
     return b if b and len(b) <= MAX_BRAND and len(b.split()) <= 6 else ""
 
 
 def _brand_key(s: str) -> str:
-    """Letters and digits only, so "D/him", "D-him" and "dhim" are one maker."""
+    """Letters and digits only, so "D/him", "D-him" and "dhim" are one maker,
+    and "Levi's" and "Levis" one key."""
     return re.sub(r"[^0-9a-z\u00c0-\u024f\u3040-\u30ff\u4e00-\u9fff]", "",
                   unicodedata.normalize("NFKC", s).lower())
 
@@ -122,7 +127,7 @@ def _brand_of(desc_brand: str, item: dict) -> bool:
     label = unicodedata.normalize("NFKC", str(item.get("label") or "")).lower()
     if _CJK.search(want):
         return want in _brand_key(label)
-    words = [_brand_key(w) for w in _POSSESSIVE.sub("", label).split()]
+    words = [_brand_key(w) for w in label.split()]
     size = len(desc_brand.split())
     return any(_same_maker(want, "".join(words[i:i + n]))
                for n in {1, size} for i in range(len(words) - n + 1))

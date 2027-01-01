@@ -9,7 +9,7 @@ evidence and on a different cadence.
 import re
 
 from llm import _chat, _fenced, _parse_json, _trim_words
-from rules import prompt_block
+from rules import prompt_block, violations
 from vocab import CATEGORIES, TYPE_LABEL, TYPES
 
 async def shopping_list(closet: list[dict], gaps: list[dict], rules_: list[dict],
@@ -104,7 +104,7 @@ async def shopping_list(closet: list[dict], gaps: list[dict], rules_: list[dict]
         legs = "legs" in evidenced and (slot == "bottoms" or (slot == "base" and _one_piece(what)))
         if slot not in evidenced and not legs:
             continue
-        if _already_owned(what, closet) or _is_banned(what, slot, rules_):
+        if _already_owned(what, _wearable(closet, rules_)) or _is_banned(what, slot, rules_):
             continue
         pri = sug.get("priority")
         clean.append({
@@ -217,6 +217,15 @@ def _one_piece(what: str) -> bool:
     phrase = re.split(r",|\b(?:with|for|in|that|and)\b", str(what).lower())[0]
     words = re.findall(r"[a-z]+", phrase)
     return bool(words) and words[-1] in _ONE_PIECE_HEADS
+
+
+def _wearable(closet: list[dict], rules_: list[dict]) -> list[dict]:
+    """What they own minus what a rule of theirs bans outright. Owning a Joseph
+    sweater they have banned is no reason to refuse "a grey merino sweater"
+    (pre-push gate, 2027-01-01)."""
+    bans = [r for r in rules_ if r.get("kind") == "avoid_item"]
+    return [i for i in closet if not bans or not violations(
+        bans, {str(i.get("category") or ""): i.get("id")}, {i.get("id"): i})]
 
 
 def _already_owned(what: str, closet: list[dict]) -> bool:

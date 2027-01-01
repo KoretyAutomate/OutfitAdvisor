@@ -40,7 +40,8 @@ def fires(picks):
 
 def test_the_brand_survives_cleaning():
     assert RULE["a"]["brand"] == "d/him"
-    assert RULE["b"]["brand"] == "joseph"     # the possessive is not part of the name
+    # "Joseph's" keeps its s (see _norm_brand) and still means Joseph.
+    assert rules._same_maker(rules._brand_key(RULE["b"]["brand"]), "joseph")
 
 
 def test_the_users_pair_fires_only_on_those_two_makers():
@@ -216,3 +217,37 @@ def test_a_japanese_brand_is_found_without_spaces():
     assert rules.violations([r], {"base": "x"}, {"x": tee})
     tee["label"] = "無印良品のTシャツ"
     assert not rules.violations([r], {"base": "x"}, {"x": tee})
+
+
+def test_a_possessive_inside_a_brand_matches_the_same_brand_through_the_schema():
+    import schemas
+    for raw in ("Harbor's Lane", "Harbor\u2019s Lane"):
+        item = schemas.ClosetItem(id="itm-bra00001", label="Lace set", category="inner",
+                                  group="underwear", type="bra", brand=raw).model_dump()
+        for rule_brand in ("Harbor's Lane", "Harbor\u2019s Lane"):
+            r = rules.clean_rule({"kind": "avoid_item", "a": {"brand": rule_brand}})
+            assert rules.violations([r], {"inner": item["id"]}, {item["id"]: item}), (raw, rule_brand)
+
+
+def test_owning_a_banned_garment_does_not_block_buying_an_allowed_one():
+    closet = [{"id": "s1", "label": "grey merino sweater", "type": "sweater", "group": "tops",
+               "category": "mid", "brand": "Joseph"}]
+    ban = [{"kind": "avoid_item", "a": {"type": "sweater", "brand": "joseph"}}]
+    assert shopping._already_owned("grey merino sweater", closet)
+    assert not shopping._already_owned("grey merino sweater", shopping._wearable(closet, ban))
+    assert shopping._wearable(closet, []) == closet
+
+
+def test_the_shopping_list_suggests_a_replacement_for_a_banned_maker(monkeypatch):
+    async def chat(messages, **kw):
+        return ('{"suggestions":[{"what":"grey merino sweater","slot":"mid","why":"y",'
+                '"priority":1}],"verdict":"v"}')
+    monkeypatch.setattr(shopping, "_chat", chat)
+    closet = [{"id": "s1", "label": "grey merino sweater", "type": "sweater", "group": "tops",
+               "category": "mid", "brand": "Joseph"}]
+    ban = [{"kind": "avoid_item", "a": {"type": "sweater", "brand": "joseph"}}]
+    gaps = [{"slot": "mid", "n": 8, "loC": 2, "hiC": 9}]
+    out = asyncio.run(shopping.shopping_list(closet, gaps, ban, {"tempOffset": 0}))
+    assert [s["what"] for s in out["suggestions"]] == ["grey merino sweater"]
+    out = asyncio.run(shopping.shopping_list(closet, gaps, [], {"tempOffset": 0}))
+    assert not out or not out["suggestions"]
